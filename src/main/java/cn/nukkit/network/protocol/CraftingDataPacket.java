@@ -1,11 +1,14 @@
 package cn.nukkit.network.protocol;
 
 import cn.nukkit.GameVersion;
+import cn.nukkit.Server;
 import cn.nukkit.inventory.*;
 import cn.nukkit.inventory.data.RecipeUnlockingRequirement;
 import cn.nukkit.item.Item;
 import cn.nukkit.item.RuntimeItemMapping;
 import cn.nukkit.item.RuntimeItems;
+import cn.nukkit.network.protocol.v014.LegacyRecipeBook;
+import cn.nukkit.network.protocol.v014.LegacyVersionProfile;
 import cn.nukkit.utils.BinaryStream;
 import lombok.ToString;
 
@@ -80,6 +83,16 @@ public class CraftingDataPacket extends DataPacket {
     @Override
     public void encode() {
         this.reset();
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            // MCPE 0.14.x: the whole packet is the profile-filtered recipe
+            // book in PocketMine-MP's protocol-70 format (round 6); the
+            // modern entry list is meaningless to these clients.
+            LegacyVersionProfile profile = LegacyVersionProfile.forProtocol(this.protocol);
+            if (profile != null) {
+                this.put(LegacyRecipeBook.payloadFor(profile));
+            }
+            return;
+        }
         if (protocol >= ProtocolInfo.v1_26_40) {
             this.encodeV2168();
             return;

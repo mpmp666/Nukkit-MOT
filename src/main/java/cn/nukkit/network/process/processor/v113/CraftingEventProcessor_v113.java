@@ -120,6 +120,13 @@ public class CraftingEventProcessor_v113 extends DataPacketProcessor<CraftingEve
                 }
             }
         }
+        // Legacy014 clients craft from the profile recipe book they were
+        // sent at login (round 6); its UUIDs are not in the modern registry.
+        cn.nukkit.network.protocol.v014.LegacyVersionProfile profile =
+                cn.nukkit.network.protocol.v014.LegacyVersionProfile.forProtocol(player.protocol);
+        if (profile != null) {
+            return cn.nukkit.network.protocol.v014.LegacyRecipeBook.findRecipe(profile, id);
+        }
         return null;
     }
 

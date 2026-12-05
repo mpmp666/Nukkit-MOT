@@ -30,6 +30,26 @@ public class CraftingEventPacket extends DataPacket {
 
     @Override
     public void decode() {
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            // MCPE 0.14.x (PocketMine-MP ground truth): window byte, int32
+            // type, uuid, then int32-sized legacy slot arrays.
+            this.windowId = this.getByte();
+            this.type = this.getInt();
+            this.id = this.getUUID();
+
+            int inputSize = this.getInt();
+            this.input = new Item[Math.min(Math.max(inputSize, 0), 128)];
+            for (int i = 0; i < this.input.length; ++i) {
+                this.input[i] = cn.nukkit.network.protocol.v014.Legacy014Codec.getSlot(this);
+            }
+
+            int outputSize = this.getInt();
+            this.output = new Item[Math.min(Math.max(outputSize, 0), 128)];
+            for (int i = 0; i < this.output.length; ++i) {
+                this.output[i] = cn.nukkit.network.protocol.v014.Legacy014Codec.getSlot(this);
+            }
+            return;
+        }
         this.windowId = this.getByte();
         this.type = this.getVarInt();
         this.id = this.getUUID();
