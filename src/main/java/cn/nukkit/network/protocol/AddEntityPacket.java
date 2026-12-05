@@ -216,6 +216,45 @@ public class AddEntityPacket extends DataPacket {
     @Override
     public void encode() {
         this.reset();
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            // MCPE 0.14.x: big-endian runtime id, int32 legacy type id,
+            // big-endian position/motion/rotation floats, legacy metadata
+            // and a zero link count. The type id is resolved through the
+            // version profile (round 7): types the 0.14 client family does
+            // not have are replaced by their closest 0.14 relative, because
+            // an unknown type renders as an invisible entity on a real
+            // 0.14 client (measured round 3, confirmed by the user). The
+            // packet's own type field is never mutated — the substitution
+            // is encode-local, so modern viewers of the same entity keep
+            // receiving the true type.
+            int wireType = this.type;
+            cn.nukkit.network.protocol.v014.LegacyVersionProfile profile =
+                    cn.nukkit.network.protocol.v014.LegacyVersionProfile.forProtocol(this.protocol);
+            if (profile != null) {
+                wireType = profile.entityTypeFor(this.type);
+                if (wireType != this.type) {
+                    Server server = Server.getInstance();
+                    if (server != null) {
+                        server.getLogger().warning("[legacy014] entity type " + this.type
+                                + " does not exist in " + profile.key() + " clients; showing stand-in type "
+                                + wireType + " to legacy viewers (runtime id " + this.entityRuntimeId + ")");
+                    }
+                }
+            }
+            this.putLong(this.entityRuntimeId);
+            this.putInt(wireType);
+            this.putFloat(this.x);
+            this.putFloat(this.y);
+            this.putFloat(this.z);
+            this.putFloat(this.speedX);
+            this.putFloat(this.speedY);
+            this.putFloat(this.speedZ);
+            this.putFloat(this.yaw);
+            this.putFloat(this.pitch);
+            this.put(cn.nukkit.network.protocol.v014.Legacy014Metadata.write(this.metadata));
+            this.putShort(0);
+            return;
+        }
         if (this.protocol < ProtocolInfo.v1_2_0) {
             this.putEntityUniqueId(this.entityUniqueId);
             this.putEntityUniqueId(this.entityRuntimeId);
