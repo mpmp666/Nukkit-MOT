@@ -43,6 +43,14 @@ public class BlockEventPacket extends DataPacket {
         }
 
         this.reset();
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            this.putInt(this.x);
+            this.putInt(this.y);
+            this.putInt(this.z);
+            this.putInt(this.eventType);
+            this.putInt(this.eventData);
+            return;
+        }
         this.putBlockVector3(this.x, this.y, this.z);
         this.putVarInt(this.eventType);
         this.putVarInt(this.eventData);

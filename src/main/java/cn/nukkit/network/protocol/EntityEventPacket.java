@@ -98,6 +98,12 @@ public class EntityEventPacket extends DataPacket {
 
     @Override
     public void decode() {
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            this.eid = this.getLong();
+            this.event = this.getByte();
+            this.data = 0;
+            return;
+        }
         this.eid = this.getEntityRuntimeId();
         this.event = this.getByte();
         if (this.protocol >= ProtocolInfo.v1_2_0) {
@@ -113,6 +119,12 @@ public class EntityEventPacket extends DataPacket {
     @Override
     public void encode() {
         this.reset();
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            // MCPE 0.14.x: big-endian entity id + event byte, no data field.
+            this.putLong(this.eid);
+            this.putByte((byte) this.event);
+            return;
+        }
         this.putEntityRuntimeId(this.eid);
         this.putByte((byte) this.event);
         if (this.event == EATING_ITEM && this.originProtocol > 0 && this.originProtocol != this.protocol) {

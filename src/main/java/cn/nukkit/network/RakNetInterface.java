@@ -85,7 +85,7 @@ public class RakNetInterface implements AdvancedSourceInterface {
                 // global lock across event loops; RakNet session configs delegate unknown options, so one set here covers both directions.
                 .option(ChannelOption.ALLOCATOR, PooledByteBufAllocator.DEFAULT)
                 .option(RakChannelOption.RAK_GUID, this.serverId)
-                .option(RakChannelOption.RAK_SUPPORTED_PROTOCOLS, new int[]{8, 9, 10, 11})
+                .option(RakChannelOption.RAK_SUPPORTED_PROTOCOLS, new int[]{6, 7, 8, 9, 10, 11})
                 .childOption(RakChannelOption.RAK_ORDERING_CHANNELS, 1)
                 .option(RakChannelOption.RAK_SERVER_COOKIE_MODE, this.server.rakCookieMode)
                 .option(RakChannelOption.RAK_PACKET_LIMIT, this.server.rakPacketLimit)

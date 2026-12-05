@@ -60,6 +60,10 @@ public class TextPacket extends DataPacket {
 
     @Override
     public void decode() {
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            this.decode014();
+            return;
+        }
         if (this.protocol >= ProtocolInfo.v1_26_0) {
             // v924 format
             this.isLocalized = this.getBoolean();
@@ -202,6 +206,54 @@ public class TextPacket extends DataPacket {
         }
     }
 
+    /**
+     * MCPE 0.14.x TextPacket: type byte followed by uint16-prefixed strings.
+     * Whisper/announcement collapse to system messages, as in Nukkit-Retro.
+     */
+    private void decode014() {
+        this.type = (byte) this.getByte();
+        switch (this.type) {
+            case TYPE_POPUP, TYPE_CHAT, TYPE_WHISPER, TYPE_ANNOUNCEMENT -> {
+                this.source = cn.nukkit.network.protocol.v014.Legacy014Codec.getString(this);
+                this.message = cn.nukkit.network.protocol.v014.Legacy014Codec.getString(this);
+            }
+            case TYPE_RAW, TYPE_TIP, TYPE_SYSTEM -> this.message = cn.nukkit.network.protocol.v014.Legacy014Codec.getString(this);
+            case TYPE_TRANSLATION -> {
+                this.message = cn.nukkit.network.protocol.v014.Legacy014Codec.getString(this);
+                int count = this.getByte() & 0xff;
+                this.parameters = new String[count];
+                for (int i = 0; i < count; i++) {
+                    this.parameters[i] = cn.nukkit.network.protocol.v014.Legacy014Codec.getString(this);
+                }
+            }
+            default -> this.message = "";
+        }
+    }
+
+    private void encode014() {
+        byte type = this.type;
+        if (type == TYPE_WHISPER || type == TYPE_ANNOUNCEMENT || type == TYPE_OBJECT
+                || type == TYPE_OBJECT_WHISPER || type == TYPE_OBJECT_ANNOUNCEMENT) {
+            type = TYPE_SYSTEM;
+        }
+        this.putByte(type);
+        switch (type) {
+            case TYPE_POPUP, TYPE_CHAT -> {
+                cn.nukkit.network.protocol.v014.Legacy014Codec.putString(this, this.source);
+                cn.nukkit.network.protocol.v014.Legacy014Codec.putString(this, this.message);
+            }
+            case TYPE_RAW, TYPE_TIP, TYPE_SYSTEM -> cn.nukkit.network.protocol.v014.Legacy014Codec.putString(this, this.message);
+            case TYPE_TRANSLATION -> {
+                cn.nukkit.network.protocol.v014.Legacy014Codec.putString(this, this.message);
+                this.putByte((byte) this.parameters.length);
+                for (String parameter : this.parameters) {
+                    cn.nukkit.network.protocol.v014.Legacy014Codec.putString(this, parameter);
+                }
+            }
+            default -> cn.nukkit.network.protocol.v014.Legacy014Codec.putString(this, this.message);
+        }
+    }
+
     @Override
     public void encode() {
         this.reset();
@@ -209,6 +261,10 @@ public class TextPacket extends DataPacket {
         this.source = TextFormat.clamp(this.source, MAX_SOURCE_CHARS);
         this.filteredMessage = TextFormat.clamp(this.filteredMessage, MAX_MESSAGE_CHARS);
 
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            this.encode014();
+            return;
+        }
         if (this.protocol >= ProtocolInfo.v1_26_0) {
             // v924 format
             this.putBoolean(this.isLocalized || type == TYPE_TRANSLATION);

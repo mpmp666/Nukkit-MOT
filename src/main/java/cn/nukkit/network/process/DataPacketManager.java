@@ -275,7 +275,23 @@ public final class DataPacketManager {
                 TextProcessor.INSTANCE,
                 CommandBlockUpdateProcessor.INSTANCE,
                 StructureBlockUpdateProcessor.INSTANCE,
-                StructureTemplateDataRequestProcessor.INSTANCE
+                StructureTemplateDataRequestProcessor.INSTANCE,
+                // v1_1_0 gameplay processors also serve legacy014 sessions:
+                // their isSupported() accepts every protocol below v1_2_0 and
+                // legacy014 is the only sub-113 protocol family in MOT. In
+                // the common bucket they resolve for protocol 45/46/60/70;
+                // for v1_1_0+ sessions the v1_1_0 bucket still wins because
+                // buckets are walked in descending threshold order. Without
+                // this, PlayerAction, UseItem, RemoveBlock, Interact,
+                // DropItem, CraftingEvent and ContainerSetSlot packets from
+                // 0.14 clients were silently dropped.
+                PlayerActionProcessor_v113.INSTANCE,
+                UseItemProcessor_v113.INSTANCE,
+                InteractProcessor_v113.INSTANCE,
+                DropItemProcessor_v113.INSTANCE,
+                CraftingEventProcessor_v113.INSTANCE,
+                ContainerSetSlotProcessor_v113.INSTANCE,
+                RemoveBlockProcessor_v113.INSTANCE
         );
 
         registerProcessor(

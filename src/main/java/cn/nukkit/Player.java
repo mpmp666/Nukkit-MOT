@@ -76,6 +76,7 @@ import cn.nukkit.network.process.processor.common.ClientCacheBlobStatusProcessor
 import cn.nukkit.network.process.processor.common.SubChunkRequestProcessor;
 import cn.nukkit.network.protocol.*;
 import cn.nukkit.network.protocol.netease.NeteaseJsonPacket;
+import cn.nukkit.network.protocol.v014.LoginPacket_v014;
 import cn.nukkit.network.protocol.netease.PyRpcPacket;
 import cn.nukkit.network.protocol.netease.pyrpc.PyRpcSubPacket;
 import cn.nukkit.network.protocol.types.*;
@@ -487,6 +488,7 @@ public class Player extends EntityHuman implements CommandSender, InventoryHolde
      * this keeps processLogin single-shot.
      */
     protected boolean loginDataProcessed = false;
+
     private final LinkedHashMap<UUID, PendingResourcePack> pendingResourcePacks = new LinkedHashMap<>();
     private boolean resourcePackChunkSendScheduled;
 
@@ -3529,6 +3531,9 @@ public class Player extends EntityHuman implements CommandSender, InventoryHolde
     }
 
     public void sendFogStack() {
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            return; // MCPE 0.14.x has no fog packet
+        }
         PlayerFogPacket pk = new PlayerFogPacket();
         pk.setFogStack(this.fogStack);
         this.dataPacket(pk);
@@ -4341,6 +4346,14 @@ public class Player extends EntityHuman implements CommandSender, InventoryHolde
 
         this.forceMovement = this.teleportPosition = this.getLocation();
 
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            // MCPE 0.14.x predates resource packs: there is no pack stage to
+            // negotiate, the login completes as soon as the player data is set.
+            this.syncShouldLogin(true);
+            this.syncLoginPhase(SessionLoginPhase.READY_TO_LOGIN);
+            return;
+        }
+
         ResourcePacksInfoPacket infoPacket = new ResourcePacksInfoPacket();
         infoPacket.resourcePackEntries = this.server.getResourcePackManager().getResourceStack(this.gameVersion);
         ResourcePack[] behaviorPacks = this.server.getResourcePackManager().getBehaviorStack(this.gameVersion);
@@ -4639,9 +4652,21 @@ public class Player extends EntityHuman implements CommandSender, InventoryHolde
         try {
             this.getLevel().sendTime(this);
             this.sendAttributes();
-            this.inventory.sendCreativeContents();
+            if (!ProtocolInfo.isLegacy014(this.protocol)) {
+                this.inventory.sendCreativeContents();
+            }
             this.server.sendFullPlayerListData(this);
-            this.server.sendRecipeList(this);
+            if (ProtocolInfo.isLegacy014(this.protocol)) {
+                // 0.14 clients clear their recipe table at StartGame and wait
+                // for this refill (PocketMine-MP sends it at the same point of
+                // the login sequence). CraftingDataPacket's legacy encode
+                // serves the profile-filtered recipe book (round 6). Creative
+                // contents remain unsent: a survival client does not need
+                // them, and the creative inventory stays empty by design.
+                this.dataPacket(new CraftingDataPacket());
+            } else {
+                this.server.sendRecipeList(this);
+            }
 
             if (this.isOp() || this.hasPermission("nukkit.textcolor")) {
                 this.setRemoveFormat(false);
@@ -4792,6 +4817,14 @@ public class Player extends EntityHuman implements CommandSender, InventoryHolde
 
                 if (this.rejectIfServerFull()) {
                     return;
+                }
+
+                if (loginPacket instanceof LoginPacket_v014 legacy014Packet) {
+                    // MCPE 0.14.x logins carry no JWT chain to verify: the packet
+                    // itself is the identity claim, so continue on the verified
+                    // path with the wire data adapted to LoginChainData.
+                    continueVerifiedLogin(loginPacket.skin, new Legacy014ChainData(legacy014Packet));
+                    break;
                 }
 
                 beginLoginVerification(loginPacket, LoginChainVerifier.shared());
@@ -8236,6 +8269,14 @@ public class Player extends EntityHuman implements CommandSender, InventoryHolde
             pk.entries = new Attribute[]{Attribute.getAttribute(Attribute.MAX_HEALTH).setMaxValue(this.getAbsorption() % 2 != 0 ? this.getMaxHealth() + 1 : this.getMaxHealth()).setValue(this.health > 0 ? (this.health < getMaxHealth() ? this.health : getMaxHealth()) : 0)};
             pk.entityId = this.id;
             this.dataPacket(pk);
+            if (ProtocolInfo.isLegacy014(this.protocol)) {
+                // PocketMine-MP parity: a 0.14 client's LocalPlayer health
+                // (and with it the death screen at 0) is driven by
+                // SetHealthPacket as well as by attributes.
+                SetHealthPacket shp = new SetHealthPacket();
+                shp.health = (int) this.health;
+                this.dataPacket(shp);
+            }
         }
     }
 
@@ -8723,7 +8764,10 @@ public class Player extends EntityHuman implements CommandSender, InventoryHolde
             if (this.dimensionChangeInProgress) {
                 this.dimensionChangeInProgress = false;
             } else {
-                this.sendPosition(this.teleportPosition, MovePlayerPacket.MODE_TELEPORT);
+                // legacy014: the 0.14 client only applies MODE_RESET (mode 1 =
+                // setPos + resetPos); MODE_TELEPORT (mode 2) does not move it
+                // at all (the game's own dimension-change packet uses mode 1).
+                this.sendPosition(this.teleportPosition, ProtocolInfo.isLegacy014(this.protocol) ? MovePlayerPacket.MODE_RESET : MovePlayerPacket.MODE_TELEPORT);
                 this.checkTeleportPosition();
                 this.dummyBossBars.values().forEach(DummyBossBar::reshow);
             }
@@ -10039,7 +10083,7 @@ public class Player extends EntityHuman implements CommandSender, InventoryHolde
     }
 
     // Called only by the main-thread AsyncTask completion after successful verification.
-    void continueVerifiedLogin(Skin loginSkin, ClientChainData validated) {
+    void continueVerifiedLogin(Skin loginSkin, LoginChainData validated) {
         this.loginChainData = validated;
         if (!loginChainData.isXboxAuthed() && server.xboxAuth) {
             this.close("", "disconnectionScreen.notAuthenticated");

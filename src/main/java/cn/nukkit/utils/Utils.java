@@ -461,6 +461,10 @@ public class Utils {
      */
     public static String getVersionByProtocol(int protocol) {
         return switch (protocol) {
+            case ProtocolInfo.v0_14_0 -> "0.14.0";
+            case ProtocolInfo.v0_14_1 -> "0.14.1";
+            case ProtocolInfo.v0_14_2 -> "0.14.2";
+            case ProtocolInfo.v0_14_3 -> "0.14.3";
             case ProtocolInfo.v1_1_0 -> "1.1.0";
             case ProtocolInfo.v1_2_0 -> "1.2.0";
             case ProtocolInfo.v1_2_5_11, ProtocolInfo.v1_2_5 -> "1.2.5";

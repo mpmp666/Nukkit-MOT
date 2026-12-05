@@ -26,6 +26,12 @@ public class SetTimePacket extends DataPacket {
     @Override
     public void encode() {
         this.reset();
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            // MCPE 0.14.x: big-endian int32 time + started byte
+            this.putInt(this.time);
+            this.putByte((byte) 1); //started
+            return;
+        }
         this.putVarInt(this.time);
         if (this.protocol < ProtocolInfo.v1_2_0) {
             this.putBoolean(true); //started

@@ -19,6 +19,11 @@ public class RequestChunkRadiusPacket extends DataPacket {
 
     @Override
     public void decode() {
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            // MCPE 0.14.x: big-endian int32 radius
+            this.radius = this.getInt();
+            return;
+        }
         this.radius = this.getVarInt();
         if (this.protocol >= ProtocolInfo.v1_19_80) {
             this.maxRadius = this.getByte();

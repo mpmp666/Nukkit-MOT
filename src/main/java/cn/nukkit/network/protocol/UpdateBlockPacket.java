@@ -42,6 +42,18 @@ public class UpdateBlockPacket extends DataPacket {
     @Override
     public void encode() {
         this.reset();
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            // 0.14.x batched-record format with a single record:
+            // int32 count, int32 x, int32 z, byte y, byte blockId,
+            // byte (flags << 4) | blockData. (Nukkit-Retro / PocketMine 0.14 lineage)
+            this.putInt(1);
+            this.putInt(this.x);
+            this.putInt(this.z);
+            this.putByte((byte) this.y);
+            this.putByte((byte) cn.nukkit.network.protocol.v014.Legacy014Mapping.toWireBlockId(this.blockId));
+            this.putByte((byte) ((this.flags << 4) | (this.blockData & 0xf)));
+            return;
+        }
         this.putBlockVector3(x, y, z);
         if (protocol > ProtocolInfo.v1_2_10) {
             this.putUnsignedVarInt(blockRuntimeId);

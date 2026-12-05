@@ -265,6 +265,10 @@ public class StartGamePacket extends DataPacket {
         }
 
         this.reset();
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            this.encode014StartGame();
+            return;
+        }
         if (this.protocol < ProtocolInfo.v1_2_0) {
             this.encodeLegacyStartGame();
             return;
@@ -548,6 +552,31 @@ public class StartGamePacket extends DataPacket {
                 }
             }
         }
+    }
+
+    /**
+     * MCPE 0.14.x StartGame layout (all big-endian fixed width):
+     * seed, dimension, generator, gamemode, entity id, spawn position,
+     * player position, three booleans and an empty legacy string.
+     * Ported from the Nukkit-Retro implementation of the same packet
+     * (LGPL-3, the same license as this project).
+     */
+    private void encode014StartGame() {
+        this.putInt(this.seed);
+        this.putByte(this.dimension);
+        this.putInt(this.generator);
+        this.putInt(this.playerGamemode);
+        this.putLong(this.entityUniqueId);
+        this.putInt(this.spawnX);
+        this.putInt(this.spawnY);
+        this.putInt(this.spawnZ);
+        this.putFloat(this.x);
+        this.putFloat(this.y);
+        this.putFloat(this.z);
+        this.putBoolean(true);
+        this.putBoolean(true);
+        this.putBoolean(false);
+        this.putShort(0); // legacy uint16-prefixed empty string
     }
 
     private void encodeLegacyStartGame() {

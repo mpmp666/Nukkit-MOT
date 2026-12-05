@@ -201,6 +201,15 @@ public class LevelEventPacket extends DataPacket {
     @Override
     public void encode() {
         this.reset();
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            // MCPE 0.14.x: int16 event id, big-endian position, int32 data
+            this.putShort(this.evid);
+            this.putFloat(this.x);
+            this.putFloat(this.y);
+            this.putFloat(this.z);
+            this.putInt(this.data);
+            return;
+        }
         this.putVarInt(this.evid);
         this.putVector3f(this.x, this.y, this.z);
         this.putVarInt(this.data);

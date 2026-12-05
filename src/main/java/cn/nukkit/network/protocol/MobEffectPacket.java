@@ -43,6 +43,15 @@ public class MobEffectPacket extends DataPacket {
     @Override
     public void encode() {
         this.reset();
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            this.putLong(this.eid);
+            this.putByte((byte) this.eventId);
+            this.putByte((byte) this.effectId);
+            this.putByte((byte) this.amplifier);
+            this.putByte(this.particles ? (byte) 1 : (byte) 0);
+            this.putInt(this.duration);
+            return;
+        }
         this.putEntityRuntimeId(this.eid);
         this.putByte((byte) this.eventId);
         this.putVarInt(this.effectId);

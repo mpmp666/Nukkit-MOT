@@ -29,6 +29,20 @@ public class MovePlayerPacket extends DataPacket {
 
     @Override
     public void decode() {
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            // MCPE 0.14.x: big-endian entity id, position and yaw/headYaw/pitch
+            // as big-endian floats, then mode and onGround bytes.
+            this.eid = this.getLong();
+            this.x = this.getFloat();
+            this.y = this.getFloat();
+            this.z = this.getFloat();
+            this.yaw = this.getFloat();
+            this.headYaw = this.getFloat();
+            this.pitch = this.getFloat();
+            this.mode = this.getByte();
+            this.onGround = this.getByte() > 0;
+            return;
+        }
         this.eid = this.getEntityRuntimeId();
         Vector3f v = this.getVector3f();
         this.x = v.x;
@@ -58,6 +72,18 @@ public class MovePlayerPacket extends DataPacket {
     @Override
     public void encode() {
         this.reset();
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            this.putLong(this.eid);
+            this.putFloat(this.x);
+            this.putFloat(this.y);
+            this.putFloat(this.z);
+            this.putFloat(this.yaw);
+            this.putFloat(this.headYaw);
+            this.putFloat(this.pitch);
+            this.putByte((byte) this.mode);
+            this.putByte(this.onGround ? (byte) 1 : (byte) 0);
+            return;
+        }
         this.putEntityRuntimeId(this.eid);
         this.putVector3f(this.x, this.y, this.z);
         this.putLFloat(this.pitch);

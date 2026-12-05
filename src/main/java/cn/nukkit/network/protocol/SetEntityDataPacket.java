@@ -35,6 +35,12 @@ public class SetEntityDataPacket extends DataPacket {
     @Override
     public void encode() {
         this.reset();
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            // MCPE 0.14.x: big-endian entity id + fixed-dictionary metadata
+            this.putLong(this.eid);
+            this.put(cn.nukkit.network.protocol.v014.Legacy014Metadata.write(this.metadata));
+            return;
+        }
         if (protocol < ProtocolInfo.v1_2_0) {
             this.putEntityUniqueId(this.eid);
         } else {

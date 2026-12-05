@@ -36,6 +36,13 @@ public class RespawnPacket extends DataPacket {
     @Override
     public void encode() {
         this.reset();
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            // MCPE 0.14.x: big-endian position floats only
+            this.putFloat(this.x);
+            this.putFloat(this.y);
+            this.putFloat(this.z);
+            return;
+        }
         this.putVector3f(this.x, this.y, this.z);
         if (protocol >= 388) {
             this.putByte((byte) respawnState);

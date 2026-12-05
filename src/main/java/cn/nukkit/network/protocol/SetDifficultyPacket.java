@@ -14,12 +14,20 @@ public class SetDifficultyPacket extends DataPacket {
 
     @Override
     public void decode() {
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            this.difficulty = this.getInt();
+            return;
+        }
         this.difficulty = (int) this.getUnsignedVarInt();
     }
 
     @Override
     public void encode() {
         this.reset();
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            this.putInt(this.difficulty);
+            return;
+        }
         this.putUnsignedVarInt(this.difficulty);
     }
 

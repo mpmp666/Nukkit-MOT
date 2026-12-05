@@ -17,6 +17,12 @@ public class ItemFrameDropItemPacket extends DataPacket {
 
     @Override
     public void decode() {
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            this.x = this.getInt();
+            this.y = this.getInt();
+            this.z = this.getInt();
+            return;
+        }
         BlockVector3 v = this.getBlockVector3();
         this.z = v.z;
         this.y = v.y;

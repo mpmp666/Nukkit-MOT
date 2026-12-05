@@ -26,6 +26,10 @@ public class RemoveEntityPacket extends DataPacket {
     @Override
     public void encode() {
         this.reset();
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            this.putLong(this.eid);
+            return;
+        }
         this.putEntityUniqueId(this.eid);
     }
 }

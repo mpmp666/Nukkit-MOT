@@ -38,6 +38,7 @@ public abstract class ContainerInventory extends BaseInventory {
     public void onOpen(Player who) {
         super.onOpen(who);
         ContainerOpenPacket pk = new ContainerOpenPacket();
+        pk.slots = this.getSize();
         pk.windowId = who.getWindowId(this);
         pk.type = this.getType().getNetworkType();
         InventoryHolder holder = this.getHolder();

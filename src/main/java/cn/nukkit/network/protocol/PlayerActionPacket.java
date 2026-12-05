@@ -91,6 +91,23 @@ public class PlayerActionPacket extends DataPacket {
 
     @Override
     public void decode() {
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            // MCPE 0.14.x (PocketMine-MP ground truth): big-endian entity id,
+            // then action/coords/face as big-endian int32 each.
+            this.entityId = this.getLong();
+            this.action = this.getInt();
+            this.x = this.getInt();
+            this.y = this.getInt();
+            this.z = this.getInt();
+            this.face = this.getInt();
+            if (this.action == 13) {
+                // 0.14 action 13 is DIMENSION_CHANGE (an ack); MOT's modern
+                // constant 13 means CREATIVE_PLAYER_DESTROY_BLOCK, its ack
+                // equivalent is 14 (DIMENSION_CHANGE_SUCCESS).
+                this.action = ACTION_DIMENSION_CHANGE_SUCCESS;
+            }
+            return;
+        }
         this.entityId = this.getEntityRuntimeId();
         this.action = this.getVarInt();
         BlockVector3 v = this.getBlockVector3();
@@ -106,6 +123,15 @@ public class PlayerActionPacket extends DataPacket {
     @Override
     public void encode() {
         this.reset();
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            this.putLong(this.entityId);
+            this.putInt(this.action == ACTION_DIMENSION_CHANGE_SUCCESS ? 13 : this.action);
+            this.putInt(this.x);
+            this.putInt(this.y);
+            this.putInt(this.z);
+            this.putInt(this.face);
+            return;
+        }
         this.putEntityRuntimeId(this.entityId);
         this.putVarInt(this.action);
         this.putBlockVector3(this.x, this.y, this.z);

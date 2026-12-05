@@ -28,6 +28,19 @@ public class TextProcessor extends DataPacketProcessor<TextPacket> {
 
         if (pk.type == TextPacket.TYPE_CHAT) {
             String chatMessage = pk.message;
+            if (ProtocolInfo.isLegacy014(playerHandle.getProtocol()) && chatMessage.startsWith("/")) {
+                // MCPE 0.14 clients have no CommandRequestPacket: commands
+                // arrive as chat text starting with '/'. Route them into the
+                // command dispatcher (mirroring the v113/v137 command
+                // processors) instead of broadcasting them as chat.
+                cn.nukkit.event.player.PlayerCommandPreprocessEvent event =
+                        new cn.nukkit.event.player.PlayerCommandPreprocessEvent(player, chatMessage);
+                player.getServer().getPluginManager().callEvent(event);
+                if (!event.isCancelled()) {
+                    player.getServer().dispatchCommand(player, event.getMessage().substring(1));
+                }
+                return;
+            }
             int breakLine = chatMessage.indexOf('\n');
             // Chat messages shouldn't contain break lines so ignore text afterwards
             if (breakLine != -1) {
@@ -49,6 +62,7 @@ public class TextProcessor extends DataPacketProcessor<TextPacket> {
 
     @Override
     public boolean isSupported(GameVersion gameVersion) {
-        return gameVersion.getProtocol() >= ProtocolInfo.v1_1_0;
+        return gameVersion.getProtocol() >= ProtocolInfo.v1_1_0
+                || ProtocolInfo.isLegacy014(gameVersion.getProtocol());
     }
 }

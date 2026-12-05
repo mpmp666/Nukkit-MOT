@@ -27,6 +27,13 @@ public class SetSpawnPositionPacket extends DataPacket {
     @Override
     public void encode() {
         this.reset();
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            // MCPE 0.14.x: int32 x/y/z only, no spawn type.
+            this.putInt(this.x);
+            this.putInt(this.y);
+            this.putInt(this.z);
+            return;
+        }
         this.putVarInt(this.spawnType);
         this.putBlockVector3(this.x, this.y, this.z);
         if (protocol >= 407) {

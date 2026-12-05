@@ -19,6 +19,11 @@ public class TakeItemEntityPacket extends DataPacket {
     @Override
     public void encode() {
         this.reset();
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            this.putLong(this.target);
+            this.putLong(this.entityId);
+            return;
+        }
         this.putEntityRuntimeId(this.target);
         this.putEntityRuntimeId(this.entityId);
     }

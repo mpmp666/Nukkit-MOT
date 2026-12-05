@@ -15,6 +15,15 @@ public class RemoveBlockPacket_v113 extends DataPacket_v113 {
 
     @Override
     public void decode() {
+        if (cn.nukkit.network.protocol.ProtocolInfo.isLegacy014(this.protocol)) {
+            // MCPE 0.14.x (PocketMine-MP ground truth): big-endian entity id
+            // (discarded, mirrors PM), then int32 x, int32 z, uint8 y.
+            this.getLong();
+            this.x = this.getInt();
+            this.z = this.getInt();
+            this.y = this.getByte();
+            return;
+        }
         BlockVector3 v = this.getBlockVector3();
         this.x = v.x;
         this.y = v.y;

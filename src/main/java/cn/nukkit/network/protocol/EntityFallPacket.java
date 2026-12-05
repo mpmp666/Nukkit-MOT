@@ -13,6 +13,12 @@ public class EntityFallPacket extends DataPacket {
 
     @Override
     public void decode() {
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            this.eid = this.getLong();
+            this.fallDistance = this.getFloat();
+            this.isInVoid = this.getBoolean();
+            return;
+        }
         this.eid = this.getEntityRuntimeId();
         this.fallDistance = this.getLFloat();
         this.isInVoid = this.getBoolean();

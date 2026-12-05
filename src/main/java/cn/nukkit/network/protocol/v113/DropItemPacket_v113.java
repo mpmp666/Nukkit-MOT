@@ -14,6 +14,11 @@ public class DropItemPacket_v113 extends DataPacket_v113 {
 
     @Override
     public void decode() {
+        if (cn.nukkit.network.protocol.ProtocolInfo.isLegacy014(this.protocol)) {
+            this.type = this.getByte();
+            this.item = cn.nukkit.network.protocol.v014.Legacy014Codec.getSlot(this);
+            return;
+        }
         this.type = this.getByte();
         this.item = this.getSlot(gameVersion);
     }

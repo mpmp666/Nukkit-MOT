@@ -22,6 +22,16 @@ public class ContainerSetSlotPacket_v113 extends DataPacket_v113 {
 
     @Override
     public void decode() {
+        if (cn.nukkit.network.protocol.ProtocolInfo.isLegacy014(this.protocol)) {
+            // MCPE 0.14.x (PocketMine-MP ground truth): window byte, int16
+            // slot, int16 hotbar slot, legacy slot.
+            this.windowid = this.getByte();
+            this.slot = this.getShort();
+            this.hotbarSlot = this.getShort();
+            this.item = cn.nukkit.network.protocol.v014.Legacy014Codec.getSlot(this);
+            this.selectedSlot = this.hotbarSlot;
+            return;
+        }
         this.windowid = this.getByte();
         this.slot = this.getVarInt();
         this.hotbarSlot = this.getVarInt();
@@ -32,6 +42,14 @@ public class ContainerSetSlotPacket_v113 extends DataPacket_v113 {
     @Override
     public void encode() {
         this.reset();
+        if (cn.nukkit.network.protocol.ProtocolInfo.isLegacy014(this.protocol)) {
+            // MCPE 0.14.x: window byte, int16 slots, legacy slot
+            this.putByte((byte) this.windowid);
+            this.putShort(this.slot);
+            this.putShort(this.hotbarSlot);
+            cn.nukkit.network.protocol.v014.Legacy014Codec.putSlot(this, this.item);
+            return;
+        }
         this.putByte((byte) this.windowid);
         this.putVarInt(this.slot);
         this.putVarInt(this.hotbarSlot);

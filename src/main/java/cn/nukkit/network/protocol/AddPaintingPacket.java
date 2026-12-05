@@ -26,6 +26,17 @@ public class AddPaintingPacket extends DataPacket {
     @Override
     public void encode() {
         this.reset();
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            // MCPE 0.14.x: big-endian runtime id, int32 block coords,
+            // int32 direction, uint16-prefixed title.
+            this.putLong(this.entityRuntimeId);
+            this.putInt((int) this.x);
+            this.putInt((int) this.y);
+            this.putInt((int) this.z);
+            this.putInt(this.direction);
+            cn.nukkit.network.protocol.v014.Legacy014Codec.putString(this, this.title);
+            return;
+        }
         this.putEntityUniqueId(this.entityUniqueId);
         if (protocol < ProtocolInfo.v1_2_0) {
             this.putEntityUniqueId(this.entityRuntimeId);

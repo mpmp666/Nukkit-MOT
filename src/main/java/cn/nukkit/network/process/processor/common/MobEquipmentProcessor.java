@@ -75,6 +75,6 @@ public class MobEquipmentProcessor extends DataPacketProcessor<MobEquipmentPacke
 
     @Override
     public boolean isSupported(GameVersion gameVersion) {
-        return gameVersion.getProtocol() >= ProtocolInfo.v1_1_0;
+        return ProtocolInfo.isLegacy014(gameVersion.getProtocol()) || gameVersion.getProtocol() >= ProtocolInfo.v1_1_0;
     }
 }

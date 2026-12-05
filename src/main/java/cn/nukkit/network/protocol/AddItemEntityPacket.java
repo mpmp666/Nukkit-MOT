@@ -39,6 +39,19 @@ public class AddItemEntityPacket extends DataPacket {
     @Override
     public void encode() {
         this.reset();
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            // MCPE 0.14.x: big-endian runtime id, legacy slot, then
+            // big-endian position and motion floats (no metadata).
+            this.putLong(this.entityRuntimeId);
+            cn.nukkit.network.protocol.v014.Legacy014Codec.putSlot(this, this.item);
+            this.putFloat(this.x);
+            this.putFloat(this.y);
+            this.putFloat(this.z);
+            this.putFloat(this.speedX);
+            this.putFloat(this.speedY);
+            this.putFloat(this.speedZ);
+            return;
+        }
         this.putEntityUniqueId(this.entityUniqueId);
         if (protocol < ProtocolInfo.v1_2_0) {
             this.putEntityUniqueId(this.entityRuntimeId);

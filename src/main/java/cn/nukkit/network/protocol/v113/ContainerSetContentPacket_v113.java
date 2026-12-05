@@ -54,6 +54,24 @@ public class ContainerSetContentPacket_v113 extends DataPacket_v113 {
     @Override
     public void encode() {
         this.reset();
+        if (cn.nukkit.network.protocol.ProtocolInfo.isLegacy014(this.protocol)) {
+            // MCPE 0.14.x: window id byte, int16 slot count, legacy slots,
+            // then (inventory window only) int16 hotbar count + int32 slots.
+            this.putByte((byte) this.windowid);
+            this.putShort(this.slots.length);
+            for (Item slot : this.slots) {
+                cn.nukkit.network.protocol.v014.Legacy014Codec.putSlot(this, slot);
+            }
+            if (this.windowid == SPECIAL_INVENTORY && this.hotbar.length > 0) {
+                this.putShort(this.hotbar.length);
+                for (int slot : this.hotbar) {
+                    this.putInt(slot);
+                }
+            } else {
+                this.putShort(0);
+            }
+            return;
+        }
         this.putUnsignedVarInt(this.windowid);
         this.putEntityUniqueId(this.eid);
         this.putUnsignedVarInt(this.slots.length);

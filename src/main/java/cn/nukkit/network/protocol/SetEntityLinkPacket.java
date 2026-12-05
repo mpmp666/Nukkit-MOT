@@ -29,6 +29,12 @@ public class SetEntityLinkPacket extends DataPacket {
     @Override
     public void encode() {
         this.reset();
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            this.putLong(this.vehicleUniqueId);
+            this.putLong(this.riderUniqueId);
+            this.putByte(this.type);
+            return;
+        }
         this.putEntityUniqueId(this.vehicleUniqueId);
         this.putEntityUniqueId(this.riderUniqueId);
         this.putByte(this.type);

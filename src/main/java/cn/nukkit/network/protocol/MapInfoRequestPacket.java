@@ -30,6 +30,10 @@ public class MapInfoRequestPacket extends DataPacket {
 
     @Override
     public void decode() {
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            mapId = this.getLong();
+            return;
+        }
         mapId = this.getVarLong();
 
         if (this.protocol >= ProtocolInfo.v1_19_20) {

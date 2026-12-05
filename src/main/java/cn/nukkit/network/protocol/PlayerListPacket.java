@@ -30,6 +30,41 @@ public class PlayerListPacket extends DataPacket {
     @Override
     public void encode() {
         this.reset();
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            // MCPE 0.14.x: type byte, big-endian int32 count, then per entry
+            // uuid + big-endian entity id + name + legacy skin (model string
+            // followed by the raw skin bytes); removals carry only the uuid.
+            this.putByte(this.type);
+            this.putInt(this.entries.length);
+            for (Entry entry : this.entries) {
+                this.putUUID(entry.uuid);
+                if (this.type == TYPE_ADD) {
+                    this.putLong(entry.entityId);
+                    cn.nukkit.network.protocol.v014.Legacy014Codec.putString(this, entry.name);
+                    // PocketMine-MP ground truth: skinName string (the name the
+                    // client itself sent at login) followed by the skin data
+                    // as a uint16-prefixed byte string. The previous code wrote
+                    // the raw skin bytes with no length prefix, which made the
+                    // 0.14 client's entry parser run off the end and drop the
+                    // whole list (empty pause-menu player list).
+                    // Round 4: the name/bytes are additionally passed through
+                    // Legacy014SkinSanitizer. A modern player's stored skin
+                    // (opaque SkinId, up to 256x256 persona image, modern
+                    // geometry) is parseable by a 0.14 client but crashes its
+                    // skin render path on a real device — a path headless
+                    // oracle clients never execute — so a legacy viewer may
+                    // only receive skin shapes a 0.14 client could itself
+                    // have sent; anything else becomes the default Steve skin.
+                    Skin skin = entry.skin;
+                    cn.nukkit.network.protocol.v014.Legacy014SkinSanitizer.Result safeSkin =
+                            cn.nukkit.network.protocol.v014.Legacy014SkinSanitizer.sanitize(entry.name, skin);
+                    cn.nukkit.network.protocol.v014.Legacy014Codec.putString(this, safeSkin.skinName);
+                    this.putShort(safeSkin.skinData.length);
+                    this.put(safeSkin.skinData);
+                }
+            }
+            return;
+        }
         this.reserve(this.estimatedPayloadBytes());
         if (this.protocol >= ProtocolInfo.v1_26_40) {
             this.putUnsignedVarInt(this.entries.length);

@@ -33,6 +33,16 @@ public class SetEntityMotionPacket extends DataPacket {
     @Override
     public void encode() {
         this.reset();
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            // MCPE 0.14.x (PocketMine-MP ground truth): batched form —
+            // int32 entry count, then per entry big-endian eid + motion floats.
+            this.putInt(1);
+            this.putLong(this.eid);
+            this.putFloat(this.motionX);
+            this.putFloat(this.motionY);
+            this.putFloat(this.motionZ);
+            return;
+        }
         this.putEntityRuntimeId(this.eid);
         this.putVector3f(this.motionX, this.motionY, this.motionZ);
         if (protocol >= ProtocolInfo.v1_20_70) {

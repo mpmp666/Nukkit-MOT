@@ -12,6 +12,10 @@ import java.util.List;
  */
 public interface ProtocolInfo {
 
+    int v0_14_0 = 45;
+    int v0_14_1 = 46;
+    int v0_14_2 = 60;
+    int v0_14_3 = 70;
     int v1_1_0 = 113;
     int v1_2_0 = 137;
     int v1_2_5_11 = 140;
@@ -119,6 +123,7 @@ public interface ProtocolInfo {
     int CURRENT_PROTOCOL = Utils.dynamic(v1_26_60);
 
     List<Integer> SUPPORTED_PROTOCOLS = Ints.asList(
+        v0_14_0, v0_14_1, v0_14_2, v0_14_3,
         v1_1_0, v1_2_0, v1_2_5_11, v1_2_5, v1_2_6, v1_2_7, v1_2_10, v1_2_13, v1_2_13_11, v1_4_0, v1_5_0, v1_6_0_5, v1_6_0, v1_7_0,
         v1_8_0, v1_9_0, v1_10_0, v1_11_0, v1_12_0, v1_13_0, v1_14_0, v1_14_60, v1_16_0, v1_16_20, v1_16_100_0, v1_16_100_51,
         v1_16_100_52, v1_16_100, v1_16_200_51, v1_16_200, v1_16_210_50, v1_16_210_53, v1_16_210, v1_16_220, v1_16_230_50, v1_16_230,
@@ -559,5 +564,15 @@ public interface ProtocolInfo {
 
     static int toNewProtocolID(byte oldProtocolID) {
         return oldProtocolID & 0xff;
+    }
+
+    /**
+     * Whether the protocol belongs to the MCPE 0.14.x family (45/46/60/70),
+     * whose wire format, login flow and packet numbering predate the 1.0-era
+     * renumbering. The range also covers the unassigned numbers between the
+     * four real versions; no client ever negotiates those.
+     */
+    static boolean isLegacy014(int protocol) {
+        return protocol >= v0_14_0 && protocol <= v0_14_3;
     }
 }

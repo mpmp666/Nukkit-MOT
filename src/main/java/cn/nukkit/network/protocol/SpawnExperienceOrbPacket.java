@@ -20,6 +20,13 @@ public class SpawnExperienceOrbPacket extends DataPacket {
     @Override
     public void encode() {
         this.reset();
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            this.putFloat(this.x);
+            this.putFloat(this.y);
+            this.putFloat(this.z);
+            this.putUnsignedVarInt(this.amount);
+            return;
+        }
         this.putVector3f(this.x, this.y, this.z);
         this.putVarInt(this.amount);
     }

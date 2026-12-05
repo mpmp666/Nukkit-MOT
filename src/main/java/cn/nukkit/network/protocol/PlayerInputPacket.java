@@ -21,6 +21,16 @@ public class PlayerInputPacket extends DataPacket {
 
     @Override
     public void decode() {
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            // MCPE 0.14.x: big-endian floats, then a flags byte
+            // (0x80 jumping, 0x40 sneaking).
+            this.motionX = this.getFloat();
+            this.motionY = this.getFloat();
+            int flags = this.getByte();
+            this.jumping = (flags & 0x80) != 0;
+            this.sneaking = (flags & 0x40) != 0;
+            return;
+        }
         this.motionX = this.getLFloat();
         this.motionY = this.getLFloat();
         this.jumping = this.getBoolean();

@@ -81,6 +81,19 @@ public class MoveEntityAbsolutePacket extends DataPacket {
     @Override
     public void encode() {
         this.reset();
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            // MCPE 0.14.x MoveEntity carries a big-endian entity count
+            // followed by per-entity big-endian id/position/rotation floats.
+            this.putInt(1);
+            this.putLong(this.eid);
+            this.putFloat((float) this.x);
+            this.putFloat((float) this.y);
+            this.putFloat((float) this.z);
+            this.putFloat((float) this.yaw);
+            this.putFloat((float) this.headYaw);
+            this.putFloat((float) this.pitch);
+            return;
+        }
         if (protocol < ProtocolInfo.v1_2_0) {
             this.putEntityUniqueId(this.eid);
             this.putVector3f((float) this.x, (float) this.y, (float) this.z);

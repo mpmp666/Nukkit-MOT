@@ -42,6 +42,13 @@ public class ChangeDimensionPacket extends DataPacket {
     @Override
     public void encode() {
         this.reset();
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            // MCPE 0.14.x (PocketMine-MP ground truth): dimension byte plus
+            // a zero byte; coordinates arrive via Respawn/MovePlayer.
+            this.putByte((byte) this.dimension);
+            this.putByte((byte) 0);
+            return;
+        }
         this.putVarInt(this.dimension);
         this.putVector3f(this.x, this.y, this.z);
         this.putBoolean(this.respawn);

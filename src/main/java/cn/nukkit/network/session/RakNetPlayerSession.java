@@ -10,6 +10,7 @@ import cn.nukkit.network.RakNetInterface;
 import cn.nukkit.network.protocol.BatchPacket;
 import cn.nukkit.network.protocol.DataPacket;
 import cn.nukkit.network.protocol.DisconnectPacket;
+import cn.nukkit.network.protocol.PlayStatusPacket;
 import cn.nukkit.network.protocol.ProtocolInfo;
 import cn.nukkit.network.session.login.NetworkSessionState;
 import cn.nukkit.network.session.login.SessionLoginContext;
@@ -17,6 +18,7 @@ import cn.nukkit.network.session.login.SessionLoginPhase;
 import cn.nukkit.plugin.InternalPlugin;
 import cn.nukkit.utils.Binary;
 import cn.nukkit.utils.BinaryStream;
+import cn.nukkit.utils.Zlib;
 import com.google.common.base.Preconditions;
 import com.nukkitx.natives.sha256.Sha256;
 import com.nukkitx.natives.util.Natives;
@@ -100,6 +102,9 @@ public class RakNetPlayerSession extends SimpleChannelInboundHandler<RakMessage>
     private CompressionProvider compressionIn;
     private CompressionProvider compressionOut;
     private boolean compressionInitialized;
+    /** MCPE 0.14.x session flavor, decided by the first frame on RakNet protocol <= 7 (see channelRead0). */
+    private boolean legacy014;
+    private boolean legacy014Decided;
     /** 已因缺少压缩前缀断开；置位后不再为每个 batch 记一次失败。 Set once the session closed for a missing prefix, so later batches stay quiet. */
     private boolean prefixUnavailableClosed;
 
@@ -157,6 +162,35 @@ public class RakNetPlayerSession extends SimpleChannelInboundHandler<RakMessage>
         }
         ByteBuf buffer = msg.content();
         short packetId = buffer.readUnsignedByte();
+        if (!this.legacy014Decided) {
+            // RakNet protocol 7 is shared by two framings: MCPE 1.x clients wrap
+            // every batch in a 0xFE game packet, MCPE 0.14.x clients send their
+            // BatchPacket (0x92) or a bare packet directly. The first frame of
+            // the session tells them apart; a session never mixes the two.
+            this.legacy014 = this.channel.config().getProtocolVersion() <= 7 && packetId != 0xfe;
+            this.legacy014Decided = true;
+        }
+        if (this.legacy014) {
+            // The first byte belongs to the legacy payload (batch id or packet
+            // id), unlike the 0xFE marker which is consumed as a wrapper.
+            buffer.readerIndex(buffer.readerIndex() - 1);
+            int len = buffer.readableBytes();
+            if (len > MAX_INBOUND_WIRE_BYTES) {
+                this.rejectOversizedWirePacket(len);
+                return;
+            }
+            if (!this.inboundBacklog.canOffer(len)) {
+                this.rejectInboundBacklog(len);
+                return;
+            }
+            byte[] packetBuffer = new byte[len];
+            buffer.readBytes(packetBuffer);
+            if (!this.inboundBacklog.offer(packetBuffer, false, CompressionProvider.NONE)) {
+                return;
+            }
+            this.drainDeferredInbound();
+            return;
+        }
         if (packetId == 0xfe) {
             int len = buffer.readableBytes();
             if (len > MAX_INBOUND_WIRE_BYTES) {
@@ -343,7 +377,9 @@ public class RakNetPlayerSession extends SimpleChannelInboundHandler<RakMessage>
                                 packet.getClass().getSimpleName(), this.player.protocol, this.player.getGameVersion(),
                                 packet.protocol, packet.gameVersion, new Throwable());
                     }
-                    packet.tryEncode();
+                    if (!this.legacy014) {
+                        packet.tryEncode();
+                    }
                     ChannelFuture future = this.sendSinglePacketNow(packet);
                     future.addListener(result -> {
                         if (result.isSuccess()) {
@@ -373,7 +409,7 @@ public class RakNetPlayerSession extends SimpleChannelInboundHandler<RakMessage>
             List<DataPacket> toBatch = null;
             DataPacket packet;
             while ((packet = this.outbound.poll()) != null) {
-                if (packet instanceof DisconnectPacket) {
+                if (packet instanceof DisconnectPacket && !this.legacy014) {
                     packet.tryEncode();
                     BinaryStream batched = new BinaryStream();
                     byte[] buf = packet.getBuffer();
@@ -440,6 +476,10 @@ public class RakNetPlayerSession extends SimpleChannelInboundHandler<RakMessage>
     }
 
     private void sendPackets(Collection<DataPacket> packets) {
+        if (this.legacy014) {
+            this.sendLegacy014Packets(packets);
+            return;
+        }
         if (PacketBatcher.supports(this.compressionOut)) {
             // Built-in codecs finish reading before returning; sendPacket copies the result into Netty.
             PacketBatcher.send(packets, batched -> this.sendPackets(batched, true));
@@ -480,10 +520,114 @@ public class RakNetPlayerSession extends SimpleChannelInboundHandler<RakMessage>
     }
 
     /**
+     * Sends packets with the MCPE 0.14.x framing: one BatchPacket
+     * ([0x8E][0x92][int32 length][zlib stream of [int32 length][packet]
+     * entries]), written to the channel directly (no 0xFE game-packet
+     * wrapper). The leading 0x8E is the game layer's framing marker: the
+     * real 0.14 client's RakNet peer prefixes every payload it sends with
+     * it and its receive loop silently discards payloads that do not start
+     * with it (the headless/bot test clients parse leniently and do not
+     * enforce it, which is why this only ever failed on real clients).
+     *
+     * PlayStatusPacket and DisconnectPacket are exempt from batching and
+     * are sent bare ([0x8E][packet]) instead. The real client's
+     * ClientNetworkHandler::allowIncomingPacketId drops every incoming
+     * payload whose (firstByte - 0x8E) id is greater than 3 until a
+     * PlayStatusPacket has been processed (processing PlayStatus with
+     * LOGIN_SUCCESS sets the handler flag that opens the gate); a batch
+     * payload's id is 4, so a PlayStatus riding inside a batch can never
+     * open the gate it depends on and the client waits on the loading
+     * screen forever. The game's own server never batches these packets,
+     * and a bare PlayStatus (id 2) / Disconnect (id 3) passes the gate.
+     * Bare sends keep their relative order: any pending batch content is
+     * flushed first and everything shares the same ordered channel.
+     */
+    private void sendLegacy014Packets(Collection<DataPacket> packets) {
+        BinaryStream batched = new BinaryStream();
+        for (DataPacket packet : packets) {
+            if (packet instanceof BatchPacket) {
+                throw new IllegalArgumentException("Cannot batch BatchPacket");
+            }
+            if (!isLegacy014Sendable(packet)) {
+                // No 0.14 wire format exists for this packet class (e.g.
+                // LevelSoundEventPacket, whose 0.14-era counterpart is
+                // LevelEventPacket). Encoding it would stamp the fallback id
+                // 0x6a and corrupt the client's packet stream, so it is
+                // dropped here instead (debug-logged once per class).
+                continue;
+            }
+            packet.tryEncode();
+            byte[] buf = packet.getBuffer();
+            if (packet instanceof PlayStatusPacket || packet instanceof DisconnectPacket) {
+                this.sendLegacy014Batch(batched);
+                batched = new BinaryStream();
+                this.sendLegacy014Bare(buf);
+                continue;
+            }
+            if (batched.getCount() + buf.length + 4 > 3145728) { // 3 * 1024 * 1024
+                this.sendLegacy014Batch(batched);
+                batched = new BinaryStream();
+            }
+            batched.putInt(buf.length);
+            batched.put(buf);
+        }
+        this.sendLegacy014Batch(batched);
+    }
+
+    /**
+     * Sends one already-encoded packet to a 0.14.x client as its own
+     * RakNet message: [0x8E][packet id + body], no batch wrapper. This is
+     * the framing the game's own server uses for every outbound packet.
+     */
+    private void sendLegacy014Bare(byte[] buf) {
+        ByteBuf frame = PooledByteBufAllocator.DEFAULT.buffer(1 + buf.length);
+        frame.writeByte(0x8e);
+        frame.writeBytes(buf);
+        this.channel.writeAndFlush(frame);
+    }
+
+    private final java.util.Set<Class<?>> legacy014DroppedOnce = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    private boolean isLegacy014Sendable(DataPacket packet) {
+        try {
+            Server.getInstance().getNetwork().getPacketPool(this.player.getGameVersion())
+                    .getPacketId(packet.getClass());
+            return true;
+        } catch (IllegalArgumentException e) {
+            if (this.legacy014DroppedOnce.add(packet.getClass())) {
+                log.debug("Dropping {} for legacy014 session {}: no 0.14 wire format",
+                        packet.getClass().getSimpleName(), this.player.getName());
+            }
+            return false;
+        }
+    }
+
+    private void sendLegacy014Batch(BinaryStream batched) {
+        if (batched.getCount() == 0) {
+            return;
+        }
+        try {
+            byte[] compressed = Zlib.deflate(batched.getBuffer(), Server.getInstance().networkCompressionLevel);
+            ByteBuf frame = PooledByteBufAllocator.DEFAULT.buffer(6 + compressed.length);
+            frame.writeByte(0x8e);
+            frame.writeByte(0x92);
+            frame.writeInt(compressed.length);
+            frame.writeBytes(compressed);
+            this.channel.writeAndFlush(frame);
+        } catch (Exception e) {
+            log.error("Unable to compress legacy 0.14 batched packets", e);
+        }
+    }
+
+    /**
      * Compresses and sends a single packet immediately.
      * Compression prefix handling is delegated to {@link #sendPacket(byte[])}.
      */
     private ChannelFuture sendSinglePacketNow(DataPacket packet) throws Exception {
+        if (this.legacy014) {
+            this.sendLegacy014Packets(List.of(packet));
+            return this.channel.newSucceededFuture();
+        }
         BinaryStream batched = new BinaryStream();
         byte[] buf = packet.getBuffer();
         batched.putUnsignedVarInt(buf.length);
@@ -722,6 +866,14 @@ public class RakNetPlayerSession extends SimpleChannelInboundHandler<RakMessage>
 
     private InboundBatchDecodeResult processInboundBatch(byte[] packetBuffer, boolean ci, CompressionProvider receivedCompression) {
         try {
+            if (this.legacy014) {
+                List<DataPacket> decoded = new ObjectArrayList<>();
+                if (!this.server.getNetwork().processLegacy014Batch(packetBuffer, decoded, this.player)) {
+                    return InboundBatchDecodeResult.failed(packetBuffer.length, 0, null);
+                }
+                return InboundBatchDecodeResult.legacy(
+                        CompressionProvider.NONE, decoded, packetBuffer.length, decoded.size());
+            }
             if (!ci) {
                 List<DataPacket> decoded = new ObjectArrayList<>();
                 Network.BatchProcessResult measured = this.server.getNetwork().processBatchMeasured(

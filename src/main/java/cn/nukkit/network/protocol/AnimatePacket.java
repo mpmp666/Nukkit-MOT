@@ -33,6 +33,15 @@ public class AnimatePacket extends DataPacket {
 
     @Override
     public void decode() {
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            // MCPE 0.14.x: action byte first, then big-endian entity id.
+            this.action = Action.fromId(this.getByte());
+            if (this.action == null) {
+                this.action = Action.NO_ACTION;
+            }
+            this.eid = this.getLong();
+            return;
+        }
         if (protocol >= ProtocolInfo.v1_21_130_28) {
             this.action = Action.fromId(this.getByte());
         } else {
@@ -63,6 +72,11 @@ public class AnimatePacket extends DataPacket {
     @Override
     public void encode() {
         this.reset();
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            this.putByte((byte) this.action.getId());
+            this.putLong(this.eid);
+            return;
+        }
         if (protocol >= ProtocolInfo.v1_21_130_28) {
             this.putByte((byte) this.action.getId());
         } else {

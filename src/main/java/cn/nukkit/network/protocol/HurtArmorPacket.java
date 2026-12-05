@@ -22,6 +22,11 @@ public class HurtArmorPacket extends DataPacket {
     @Override
     public void encode() {
         this.reset();
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            // MCPE 0.14.x HurtArmor carries a single byte.
+            this.putByte((byte) this.damage);
+            return;
+        }
         if (protocol >= ProtocolInfo.v1_16_0) {
             this.putVarInt(this.cause);
         }

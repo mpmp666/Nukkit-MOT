@@ -26,6 +26,14 @@ public class MobArmorEquipmentPacket extends DataPacket {
 
     @Override
     public void decode() {
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            this.eid = this.getLong();
+            this.slots = new Item[4];
+            for (int i = 0; i < 4; i++) {
+                this.slots[i] = cn.nukkit.network.protocol.v014.Legacy014Codec.getSlot(this);
+            }
+            return;
+        }
         this.eid = this.getEntityRuntimeId();
         this.slots = new Item[4];
         this.slots[0] = this.protocol >= ProtocolInfo.v1_26_30 ? this.getNetworkItemStackDescriptor(this.gameVersion) : this.getSlot(this.gameVersion);
@@ -40,6 +48,13 @@ public class MobArmorEquipmentPacket extends DataPacket {
     @Override
     public void encode() {
         this.reset();
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            this.putLong(this.eid);
+            for (int i = 0; i < 4; i++) {
+                cn.nukkit.network.protocol.v014.Legacy014Codec.putSlot(this, this.slots[i]);
+            }
+            return;
+        }
         this.putEntityRuntimeId(this.eid);
         if (this.protocol >= ProtocolInfo.v1_26_30) {
             this.putNetworkItemStackDescriptor(this.gameVersion, this.slots[0]);

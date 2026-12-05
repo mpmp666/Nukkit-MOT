@@ -22,6 +22,10 @@ public class SetHealthPacket extends DataPacket {
     @Override
     public void encode() {
         this.reset();
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            this.putInt(this.health);
+            return;
+        }
         // signed zigzag varint on the wire (CB writeInt) even though health is non-negative
         this.putVarInt(this.health);
     }

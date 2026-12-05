@@ -85,6 +85,20 @@ public class AdventureSettingsPacket extends DataPacket {
     @Override
     public void encode() {
         this.reset();
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            // MCPE 0.14.x: big-endian int32 flags (0.14 bit positions differ
+            // from the modern ones) followed by two big-endian int32
+            // permission values, mirroring Nukkit-Retro's pre-0.15 layout.
+            int legacyFlags = 0;
+            if (this.getFlag(WORLD_IMMUTABLE)) legacyFlags |= 0x01;
+            if (this.getFlag(AUTO_JUMP)) legacyFlags |= 0x40;
+            if (this.getFlag(ALLOW_FLIGHT)) legacyFlags |= 0x80;
+            if (this.getFlag(NO_CLIP)) legacyFlags |= 0x100;
+            this.putInt(legacyFlags);
+            this.putInt(2);
+            this.putInt(2);
+            return;
+        }
         if (protocol < ProtocolInfo.v1_2_0) {
             this.putUnsignedVarInt(this.flags);
             this.putUnsignedVarInt(this.commandPermission);

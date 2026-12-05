@@ -21,6 +21,11 @@ public class ChunkRadiusUpdatedPacket extends DataPacket {
     @Override
     public void encode() {
         this.reset();
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            // MCPE 0.14.x: big-endian int32 radius
+            this.putInt(this.radius);
+            return;
+        }
         this.putVarInt(this.radius);
     }
 

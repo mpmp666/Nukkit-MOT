@@ -39,6 +39,11 @@ public class ContainerSetDataPacket extends DataPacket {
     public void encode() {
         this.reset();
         this.putByte((byte) this.windowId);
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            this.putShort(this.property);
+            this.putShort(this.value);
+            return;
+        }
         this.putVarInt(this.property);
         this.putVarInt(this.value);
     }

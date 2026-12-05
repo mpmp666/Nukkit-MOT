@@ -23,6 +23,15 @@ public class RespawnProcessor extends DataPacketProcessor<RespawnPacket> {
     @Override
     public void handle(@NotNull PlayerHandle playerHandle, @NotNull RespawnPacket pk) {
         Player player = playerHandle.player;
+        if (ProtocolInfo.isLegacy014(player.protocol)) {
+            // 0.14 clients use the RespawnPacket (or PlayerAction RESPAWN)
+            // as a plain respawn request; the modern respawn state machine
+            // does not apply.
+            if (!player.isAlive()) {
+                playerHandle.handleRespawnRequest();
+            }
+            return;
+        }
         if (player.isAlive() || player.protocol < 388) {
             return;
         }
@@ -49,6 +58,6 @@ public class RespawnProcessor extends DataPacketProcessor<RespawnPacket> {
 
     @Override
     public boolean isSupported(GameVersion gameVersion) {
-        return gameVersion.getProtocol() >= ProtocolInfo.v1_1_0;
+        return ProtocolInfo.isLegacy014(gameVersion.getProtocol()) || gameVersion.getProtocol() >= ProtocolInfo.v1_1_0;
     }
 }

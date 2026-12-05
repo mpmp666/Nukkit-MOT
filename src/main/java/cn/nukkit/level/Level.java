@@ -4527,6 +4527,22 @@ public class Level implements ChunkManager, Metadatable {
     }
 
     public void requestChunk(int x, int z, Player player) {
+        if (ProtocolInfo.isLegacy014(player.protocol)) {
+            // MCPE 0.14.x chunk delivery bypasses the versioned serializer
+            // pipeline: the whole-column legacy payload is built straight from
+            // the live chunk and sent synchronously (the caller has already
+            // populated the chunk and registered the loader).
+            FullChunk chunk = this.getChunk(x, z);
+            if (chunk != null) {
+                cn.nukkit.network.protocol.v014.FullChunkDataPacket_v014 packet =
+                        new cn.nukkit.network.protocol.v014.FullChunkDataPacket_v014();
+                packet.chunkX = x;
+                packet.chunkZ = z;
+                packet.data = cn.nukkit.network.protocol.v014.Legacy014ChunkSerializer.serialize(chunk);
+                player.sendChunk(x, z, packet);
+            }
+            return;
+        }
         Preconditions.checkState(player.getLoaderId() > 0, player.getName() + " has no chunk loader");
         long index = Level.chunkHash(x, z);
 
@@ -6993,6 +7009,8 @@ public class Level implements ChunkManager, Metadatable {
             return GameVersion.V1_2_0;
         } else if (protocol == ProtocolInfo.v1_1_0) {
             return GameVersion.V1_1_0;
+        } else if (ProtocolInfo.isLegacy014(protocol)) {
+            return GameVersion.byProtocol(protocol, false);
         }
         throw new IllegalArgumentException("Invalid chunk protocol: " + protocol);
     }

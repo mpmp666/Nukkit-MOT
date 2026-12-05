@@ -24,6 +24,15 @@ public class BlockEntityDataPacket extends DataPacket {
 
     @Override
     public void decode() {
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            // MCPE 0.14.x (PocketMine-MP ground truth): int32 x, int32 y,
+            // int32 z, then the raw NBT bytes.
+            this.x = this.getInt();
+            this.y = this.getInt();
+            this.z = this.getInt();
+            this.namedTag = this.get();
+            return;
+        }
         BlockVector3 v = this.getBlockVector3();
         this.x = v.x;
         this.y = v.y;
@@ -34,6 +43,13 @@ public class BlockEntityDataPacket extends DataPacket {
     @Override
     public void encode() {
         this.reset();
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            this.putInt(this.x);
+            this.putInt(this.y);
+            this.putInt(this.z);
+            this.put(this.namedTag);
+            return;
+        }
         this.putBlockVector3(this.x, this.y, this.z);
         this.put(this.namedTag);
     }

@@ -38,6 +38,24 @@ public class UseItemPacket_v113 extends DataPacket_v113 {
 
     @Override
     public void decode() {
+        if (cn.nukkit.network.protocol.ProtocolInfo.isLegacy014(this.protocol)) {
+            // MCPE 0.14.x (PocketMine-MP ground truth): int32 x/y/z, signed
+            // face byte (0xff means -1, right-click air), big-endian click
+            // and player position floats, int32 hotbar slot, legacy slot.
+            this.x = this.getInt();
+            this.y = this.getInt();
+            this.z = this.getInt();
+            this.face = this.getByte();
+            this.fx = this.getFloat();
+            this.fy = this.getFloat();
+            this.fz = this.getFloat();
+            this.posX = this.getFloat();
+            this.posY = this.getFloat();
+            this.posZ = this.getFloat();
+            this.slot = this.getInt();
+            this.item = cn.nukkit.network.protocol.v014.Legacy014Codec.getSlot(this);
+            return;
+        }
         BlockVector3 v = this.getBlockVector3();
         this.x = v.x;
         this.y = v.y;

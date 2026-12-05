@@ -23,6 +23,8 @@ public class ContainerOpenPacket extends DataPacket {
 
     public int windowId;
     public int type;
+    /** Slot count, only written on the wire by pre-1.0 protocols (0.14.x). */
+    public int slots;
     public int x;
     public int y;
     public int z;
@@ -38,6 +40,16 @@ public class ContainerOpenPacket extends DataPacket {
 
     @Override
     public void decode() {
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            this.windowId = this.getByte();
+            this.type = this.getByte();
+            this.slots = this.getShort();
+            this.x = this.getInt();
+            this.y = this.getInt();
+            this.z = this.getInt();
+            this.entityId = this.getLong();
+            return;
+        }
         this.windowId = this.getByte();
         this.type = this.getByte();
         BlockVector3 v = this.getBlockVector3();
@@ -60,6 +72,18 @@ public class ContainerOpenPacket extends DataPacket {
     @Override
     public void encode() {
         this.reset();
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            // MCPE 0.14.x: window byte, type byte, int16 slot count,
+            // int32 coords, big-endian entity id.
+            this.putByte((byte) this.windowId);
+            this.putByte((byte) this.type);
+            this.putShort(this.slots);
+            this.putInt(this.x);
+            this.putInt(this.y);
+            this.putInt(this.z);
+            this.putLong(this.entityId);
+            return;
+        }
         this.putByte((byte) this.windowId);
         this.putByte((byte) this.type);
         this.putBlockVector3(this.x, this.y, this.z);

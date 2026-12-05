@@ -12,6 +12,7 @@ import cn.nukkit.nbt.tag.CompoundTag;
 import cn.nukkit.nbt.tag.ListTag;
 import cn.nukkit.nbt.tag.StringTag;
 import cn.nukkit.network.protocol.*;
+import cn.nukkit.network.protocol.v014.RemovePlayerPacket_v014;
 import cn.nukkit.utils.*;
 
 import java.nio.charset.StandardCharsets;
@@ -414,7 +415,28 @@ public class EntityHuman extends EntityHumanType {
     public void despawnFrom(Player player) {
         boolean removeRetainedNpcEntry = !(this instanceof Player)
                 && this.hasSpawned.containsKey(player.getLoaderId());
-        super.despawnFrom(player);
+        if (ProtocolInfo.isLegacy014(player.protocol)) {
+            // MCPE 0.14.x (PocketMine-MP Human::despawnFrom ground truth): a
+            // human entity leaves a legacy viewer's world via
+            // RemovePlayerPacket (0x97: big-endian eid + UUID), never via
+            // RemoveEntityPacket. The 0.14 client tracks remote players in a
+            // dedicated player list that Level::_cleanupDisconnectedPlayers
+            // sweeps every tick; a RemoveEntity for a player removes only the
+            // entity-map entry and leaves the player-list entry dangling, so
+            // the client later deletes a stale object whose vtable slot holds
+            // reused memory and segfaults (reproduced locally: SIGNAL 11 in
+            // Level::_cleanupDisconnectedPlayers, and twice in the field
+            // within ~0.1s of a RemoveEntityPacket for a player entity).
+            if (this.hasSpawned.containsKey(player.getLoaderId())) {
+                RemovePlayerPacket_v014 pk = new RemovePlayerPacket_v014();
+                pk.eid = this.getId();
+                pk.clientId = this.getUniqueId();
+                player.dataPacket(pk);
+                this.hasSpawned.remove(player.getLoaderId());
+            }
+        } else {
+            super.despawnFrom(player);
+        }
         if (removeRetainedNpcEntry) {
             PlayerEntitySkinSender.sendRemoveAndClear(player, this.uuid);
         }

@@ -4,10 +4,17 @@ import cn.nukkit.*;
 import cn.nukkit.network.process.DataPacketManager;
 import cn.nukkit.network.protocol.*;
 import cn.nukkit.network.protocol.netease.*;
+import cn.nukkit.network.protocol.v014.LoginPacket_v014;
+import cn.nukkit.network.protocol.v014.RemovePlayerPacket_v014;
+import cn.nukkit.network.protocol.v014.RemovePlayerPacket_v014;
+import cn.nukkit.network.protocol.v014.RemovePlayerPacket_v014;
+import cn.nukkit.network.protocol.v014.RemovePlayerPacket_v014;
+import cn.nukkit.network.protocol.v014.ProtocolInfo_v014;
 import cn.nukkit.network.protocol.v113.*;
 import cn.nukkit.utils.BinaryStream;
 import cn.nukkit.utils.Utils;
 import cn.nukkit.utils.VarInt;
+import cn.nukkit.utils.Zlib;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
@@ -46,6 +53,7 @@ public class Network {
     public static final byte CHANNEL_TEXT = 7; //Chat and other text stuff
     public static final byte CHANNEL_END = 31;
 
+    private PacketPool packetPool014;
     private PacketPool packetPool113;
     private PacketPool packetPool137;
     private PacketPool packetPool137NetEase;
@@ -412,6 +420,110 @@ public class Network {
         return BatchProcessResult.success(data.length, count);
     }
 
+    /**
+     * Decodes one MCPE 0.14.x payload as delivered by the RakNet layer: either
+     * a bare packet ([id][body]) or a BatchPacket
+     * ([0x92][int32 length][zlib stream of [int32 length][packet] entries]).
+     * The framing follows the Nukkit-Retro legacy batch format (LGPL-3, same
+     * license as this project). Decoded packets are appended to {@code packets};
+     * returns false when the payload is malformed.
+     */
+    public boolean processLegacy014Batch(byte[] payload, Collection<DataPacket> packets, Player player) {
+        if (payload == null || payload.length == 0) {
+            return false;
+        }
+        // The 0.14 game layer prefixes every RakNet message with 0x8E (the
+        // RakNet DATA_PACKET_E marker its peer writes into the payload); the
+        // real packet or batch follows at offset 1.
+        if ((payload[0] & 0xff) == 0x8e) {
+            payload = java.util.Arrays.copyOfRange(payload, 1, payload.length);
+            if (payload.length == 0) {
+                return false;
+            }
+        }
+        try {
+            if ((payload[0] & 0xff) == (ProtocolInfo_v014.BATCH_PACKET & 0xff)) {
+                if (payload.length < 5) {
+                    return false;
+                }
+                int compressedLength = readInt32BE(payload, 1);
+                if (compressedLength <= 0 || compressedLength > payload.length - 5) {
+                    return false;
+                }
+                byte[] data = Zlib.inflate(java.util.Arrays.copyOfRange(payload, 5, 5 + compressedLength), 3145728);
+                int offset = 0;
+                while (offset < data.length) {
+                    if (data.length - offset < 4) {
+                        return false;
+                    }
+                    int packetLength = readInt32BE(data, offset);
+                    offset += 4;
+                    if (packetLength <= 0 || packetLength > data.length - offset) {
+                        return false;
+                    }
+                    decodeLegacy014Packet(java.util.Arrays.copyOfRange(data, offset, offset + packetLength), packets, player);
+                    offset += packetLength;
+                }
+            } else {
+                decodeLegacy014Packet(payload, packets, player);
+            }
+            return true;
+        } catch (Exception e) {
+            log.debug("Failed to decode legacy 0.14 payload ({} bytes)", payload.length, e);
+            return false;
+        }
+    }
+
+    private void decodeLegacy014Packet(byte[] buf, Collection<DataPacket> packets, Player player) {
+        if (buf.length == 0) {
+            return;
+        }
+        // Inner packets of a 0.14 batch may also carry the 0x8E marker byte.
+        int headerLength = 1;
+        if ((buf[0] & 0xff) == 0x8e && buf.length >= 2) {
+            headerLength = 2;
+        }
+        int packetId = buf[headerLength - 1] & 0xff;
+        int protocol = player != null && player.protocol != Integer.MAX_VALUE
+                ? player.protocol
+                : sniffLegacy014Protocol(buf, headerLength);
+        DataPacket pk = this.packetPool014.getPacket(packetId);
+        if (pk == null) {
+            log.debug("Received unknown legacy 0.14 packet with ID: {}", Integer.toHexString(packetId));
+            return;
+        }
+        pk.protocol = protocol;
+        pk.gameVersion = GameVersion.byProtocol(protocol, false);
+        pk.setBuffer(buf, headerLength);
+        pk.decode();
+        packets.add(pk);
+    }
+
+    /**
+     * Before the login completes the player's protocol is unknown; the 0.14
+     * LoginPacket carries it at a fixed offset ([0x8f][uint16 name length]
+     * [name][int32 protocol]), so read it straight from the wire bytes.
+     * Anything else pre-login defaults to protocol 70 (0.14.3).
+     */
+    private static int sniffLegacy014Protocol(byte[] buf, int headerLength) {
+        if (buf.length >= 8 && (buf[headerLength - 1] & 0xff) == (ProtocolInfo_v014.LOGIN_PACKET & 0xff)) {
+            int nameLength = ((buf[headerLength] & 0xff) << 8) | (buf[headerLength + 1] & 0xff);
+            int protocolOffset = headerLength + 2 + nameLength;
+            if (protocolOffset + 4 <= buf.length) {
+                int protocol = readInt32BE(buf, protocolOffset);
+                if (ProtocolInfo.isLegacy014(protocol)) {
+                    return protocol;
+                }
+            }
+        }
+        return ProtocolInfo.v0_14_3;
+    }
+
+    private static int readInt32BE(byte[] data, int offset) {
+        return ((data[offset] & 0xff) << 24) | ((data[offset + 1] & 0xff) << 16)
+                | ((data[offset + 2] & 0xff) << 8) | (data[offset + 3] & 0xff);
+    }
+
     /** Work performed while decoding one compressed batch, including frames with unknown packet IDs. */
     public record BatchProcessResult(boolean success, int decompressedBytes, int framedPackets, Throwable failure) {
 
@@ -516,8 +628,10 @@ public class Network {
             return netEase ? this.packetPoolCurrentNetEase : this.packetPoolCurrent;
         } else if (protocol >= ProtocolInfo.v1_2_0) {
             return netEase ? this.packetPool137NetEase : this.packetPool137;
+        } else if (protocol >= ProtocolInfo.v1_1_0) {
+            return this.packetPool113;
         }
-        return this.packetPool113;
+        return this.packetPool014;
     }
 
     public void setPacketPool(int protocol, PacketPool packetPool) {
@@ -546,8 +660,10 @@ public class Network {
             } else {
                 this.packetPool137 = packetPool;
             }
-        } else {
+        } else if (protocol >= ProtocolInfo.v1_1_0) {
             this.packetPool113 = packetPool;
+        } else {
+            this.packetPool014 = packetPool;
         }
     }
 
@@ -576,6 +692,78 @@ public class Network {
     }
 
     private void registerPackets() {
+        // MCPE 0.14.x pool: one pool serves all four protocols (45/46/60/70),
+        // mirroring Nukkit-Retro's merged legacy pool. Packet classes are the
+        // shared ones whose codecs branch on the 0.14 protocol range, plus
+        // v014-specific classes where the 0.14 format has no modern analogue.
+        this.packetPool014 = PacketPool.builder()
+            .protocolVersion(ProtocolInfo.v0_14_3)
+            .minecraftVersion(Utils.getVersionByProtocol(ProtocolInfo.v0_14_3))
+            .registerPacket(ProtocolInfo_v014.LOGIN_PACKET, LoginPacket_v014.class)
+            .registerPacket(ProtocolInfo_v014.PLAY_STATUS_PACKET, PlayStatusPacket.class)
+            .registerPacket(ProtocolInfo_v014.START_GAME_PACKET, StartGamePacket.class)
+            .registerPacket(ProtocolInfo_v014.DISCONNECT_PACKET, DisconnectPacket.class)
+            .registerPacket(ProtocolInfo_v014.TEXT_PACKET, TextPacket.class)
+            .registerPacket(ProtocolInfo_v014.FULL_CHUNK_DATA_PACKET, cn.nukkit.network.protocol.v014.FullChunkDataPacket_v014.class)
+            .registerPacket(ProtocolInfo_v014.SET_TIME_PACKET, SetTimePacket.class)
+            .registerPacket(ProtocolInfo_v014.UPDATE_ATTRIBUTES_PACKET, UpdateAttributesPacket.class)
+            .registerPacket(ProtocolInfo_v014.PLAYER_LIST_PACKET, PlayerListPacket.class)
+            .registerPacket(ProtocolInfo_v014.REQUEST_CHUNK_RADIUS_PACKET, RequestChunkRadiusPacket.class)
+            .registerPacket(ProtocolInfo_v014.CHUNK_RADIUS_UPDATED_PACKET, ChunkRadiusUpdatedPacket.class)
+            .registerPacket(ProtocolInfo_v014.MOVE_PLAYER_PACKET, MovePlayerPacket.class)
+            .registerPacket(ProtocolInfo_v014.SET_ENTITY_DATA_PACKET, SetEntityDataPacket.class)
+            .registerPacket(ProtocolInfo_v014.MOVE_ENTITY_PACKET, MoveEntityAbsolutePacket.class)
+            .registerPacket(ProtocolInfo_v014.ADVENTURE_SETTINGS_PACKET, AdventureSettingsPacket.class)
+            .registerPacket(ProtocolInfo_v014.CONTAINER_SET_CONTENT_PACKET, cn.nukkit.network.protocol.v113.ContainerSetContentPacket_v113.class)
+            .registerPacket(ProtocolInfo_v014.ADD_ENTITY_PACKET, AddEntityPacket.class)
+            .registerPacket(ProtocolInfo_v014.LEVEL_EVENT_PACKET, LevelEventPacket.class)
+            .registerPacket(ProtocolInfo_v014.MOB_EQUIPMENT_PACKET, MobEquipmentPacket.class)
+            .registerPacket(ProtocolInfo_v014.RESPAWN_PACKET, RespawnPacket.class)
+            .registerPacket(ProtocolInfo_v014.CONTAINER_SET_SLOT_PACKET, cn.nukkit.network.protocol.v113.ContainerSetSlotPacket_v113.class)
+            .registerPacket(ProtocolInfo_v014.UPDATE_BLOCK_PACKET, UpdateBlockPacket.class)
+            // Game-loop port completion (round 2): every packet class a 0.14
+            // client can send, or the server can send to it, must resolve in
+            // this pool; otherwise DataPacket.reset() stamps it 0x6a
+            // ("Unknown packet ... for protocol 70") outbound and inbound
+            // ids are dropped at decode time.
+            .registerPacket(ProtocolInfo_v014.REMOVE_PLAYER_PACKET, RemovePlayerPacket_v014.class)
+            .registerPacket(ProtocolInfo_v014.ADD_PLAYER_PACKET, AddPlayerPacket.class)
+            .registerPacket(ProtocolInfo_v014.ADD_ITEM_ENTITY_PACKET, AddItemEntityPacket.class)
+            .registerPacket(ProtocolInfo_v014.TAKE_ITEM_ENTITY_PACKET, TakeItemEntityPacket.class)
+            .registerPacket(ProtocolInfo_v014.REMOVE_ENTITY_PACKET, RemoveEntityPacket.class)
+            .registerPacket(ProtocolInfo_v014.ADD_PAINTING_PACKET, AddPaintingPacket.class)
+            .registerPacket(ProtocolInfo_v014.PLAYER_ACTION_PACKET, PlayerActionPacket.class)
+            .registerPacket(ProtocolInfo_v014.USE_ITEM_PACKET, cn.nukkit.network.protocol.v113.UseItemPacket_v113.class)
+            .registerPacket(ProtocolInfo_v014.REMOVE_BLOCK_PACKET, cn.nukkit.network.protocol.v113.RemoveBlockPacket_v113.class)
+            .registerPacket(ProtocolInfo_v014.INTERACT_PACKET, InteractPacket.class)
+            .registerPacket(ProtocolInfo_v014.HURT_ARMOR_PACKET, HurtArmorPacket.class)
+            .registerPacket(ProtocolInfo_v014.SET_ENTITY_MOTION_PACKET, SetEntityMotionPacket.class)
+            .registerPacket(ProtocolInfo_v014.SET_ENTITY_LINK_PACKET, SetEntityLinkPacket.class)
+            .registerPacket(ProtocolInfo_v014.SET_HEALTH_PACKET, SetHealthPacket.class)
+            .registerPacket(ProtocolInfo_v014.SET_SPAWN_POSITION_PACKET, SetSpawnPositionPacket.class)
+            .registerPacket(ProtocolInfo_v014.BLOCK_EVENT_PACKET, BlockEventPacket.class)
+            .registerPacket(ProtocolInfo_v014.ENTITY_EVENT_PACKET, EntityEventPacket.class)
+            .registerPacket(ProtocolInfo_v014.MOB_EFFECT_PACKET, MobEffectPacket.class)
+            .registerPacket(ProtocolInfo_v014.MOB_ARMOR_EQUIPMENT_PACKET, MobArmorEquipmentPacket.class)
+            .registerPacket(ProtocolInfo_v014.CONTAINER_OPEN_PACKET, ContainerOpenPacket.class)
+            .registerPacket(ProtocolInfo_v014.CONTAINER_CLOSE_PACKET, ContainerClosePacket.class)
+            .registerPacket(ProtocolInfo_v014.CONTAINER_SET_DATA_PACKET, ContainerSetDataPacket.class)
+            .registerPacket(ProtocolInfo_v014.DROP_ITEM_PACKET, cn.nukkit.network.protocol.v113.DropItemPacket_v113.class)
+            .registerPacket(ProtocolInfo_v014.ANIMATE_PACKET, AnimatePacket.class)
+            .registerPacket(ProtocolInfo_v014.SET_DIFFICULTY_PACKET, SetDifficultyPacket.class)
+            .registerPacket(ProtocolInfo_v014.CHANGE_DIMENSION_PACKET, ChangeDimensionPacket.class)
+            .registerPacket(ProtocolInfo_v014.SET_PLAYER_GAME_TYPE_PACKET, SetPlayerGameTypePacket.class)
+            .registerPacket(ProtocolInfo_v014.BLOCK_ENTITY_DATA_PACKET, BlockEntityDataPacket.class)
+            .registerPacket(ProtocolInfo_v014.PLAYER_INPUT_PACKET, PlayerInputPacket.class)
+            .registerPacket(ProtocolInfo_v014.CRAFTING_EVENT_PACKET, CraftingEventPacket.class)
+            .registerPacket(ProtocolInfo_v014.CRAFTING_DATA_PACKET, CraftingDataPacket.class)
+            .registerPacket(ProtocolInfo_v014.EXPLODE_PACKET, cn.nukkit.network.protocol.v113.ExplodePacket_v113.class)
+            .registerPacket(ProtocolInfo_v014.SPAWN_EXPERIENCE_ORB_PACKET, SpawnExperienceOrbPacket.class)
+            .registerPacket(ProtocolInfo_v014.MAP_INFO_REQUEST_PACKET, MapInfoRequestPacket.class)
+            .registerPacket(ProtocolInfo_v014.ITEM_FRAME_DROP_ITEM_PACKET, ItemFrameDropItemPacket.class)
+            .registerPacket(ProtocolInfo_v014.ENTITY_FALL_PACKET, EntityFallPacket.class)
+            .build();
+
         this.packetPool113 = PacketPool.builder()
             .protocolVersion(ProtocolInfo.v1_1_0)
             .minecraftVersion(Utils.getVersionByProtocol(ProtocolInfo.v1_1_0))

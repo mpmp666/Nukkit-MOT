@@ -137,8 +137,8 @@ class PlayerLoginTest {
         int status;
 
         private Probe() { super(null, null, null); }
-        @Override void continueVerifiedLogin(Skin skin, ClientChainData validated) {
-            accepted = validated;
+        @Override void continueVerifiedLogin(Skin skin, cn.nukkit.utils.LoginChainData validated) {
+            accepted = (ClientChainData) validated;
             continuedOn = Thread.currentThread();
         }
         @Override protected void sendPlayStatus(int status, boolean immediate) {

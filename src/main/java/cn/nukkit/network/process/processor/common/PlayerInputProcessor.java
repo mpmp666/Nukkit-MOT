@@ -56,6 +56,6 @@ public class PlayerInputProcessor extends DataPacketProcessor<PlayerInputPacket>
 
     @Override
     public boolean isSupported(GameVersion gameVersion) {
-        return gameVersion.getProtocol() >= ProtocolInfo.v1_1_0 && gameVersion.getProtocol() < ProtocolInfo.v1_21_80;
+        return ProtocolInfo.isLegacy014(gameVersion.getProtocol()) || (gameVersion.getProtocol() >= ProtocolInfo.v1_1_0 && gameVersion.getProtocol() < ProtocolInfo.v1_21_80);
     }
 }

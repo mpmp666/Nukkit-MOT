@@ -20,12 +20,20 @@ public class SetPlayerGameTypePacket extends DataPacket {
 
     @Override
     public void decode() {
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            this.gamemode = this.getInt();
+            return;
+        }
         this.gamemode = this.getVarInt();
     }
 
     @Override
     public void encode() {
         this.reset();
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            this.putInt(this.gamemode);
+            return;
+        }
         this.putVarInt(this.gamemode);
     }
 }

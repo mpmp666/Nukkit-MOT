@@ -28,6 +28,11 @@ public class InteractPacket extends DataPacket {
 
     @Override
     public void decode() {
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            this.action = this.getByte();
+            this.target = this.getLong();
+            return;
+        }
         this.action = this.getByte();
         this.target = this.getEntityRuntimeId();
         if (this.hasPositionData()) {
