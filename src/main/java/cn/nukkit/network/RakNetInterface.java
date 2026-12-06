@@ -26,6 +26,8 @@ import lombok.extern.log4j.Log4j2;
 import org.cloudburstmc.netty.channel.raknet.RakChannelFactory;
 import org.cloudburstmc.netty.channel.raknet.RakChildChannel;
 import org.cloudburstmc.netty.channel.raknet.config.RakChannelOption;
+import org.cloudburstmc.netty.channel.raknet.config.RakServerCookieMode;
+import org.cloudburstmc.netty.handler.codec.raknet.server.RakServerOfflineHandler;
 import org.cloudburstmc.netty.handler.codec.raknet.server.RakServerRateLimiter;
 
 import java.lang.reflect.Constructor;
@@ -102,6 +104,14 @@ public class RakNetInterface implements AdvancedSourceInterface {
                                 proxyProtocolChannel = channel;
                             }
                             proxyProtocolChannel.pipeline().addFirst("proxy-protocol-policy", new ProxyProtocolHandler(server.proxyProtocolWhitelist));
+                        }
+                        if (server.rakCookieMode != RakServerCookieMode.NONE) {
+                            // Cookie modes make the transport silently drop OpenConnectionRequest2
+                            // datagrams that carry no cookie, which is every pre-cookie RakNet
+                            // generation. Admit those handshakes in front of the offline handler,
+                            // completed with protocol version 0 exactly as under cookie mode NONE.
+                            channel.pipeline().addBefore(RakServerOfflineHandler.NAME,
+                                    RakNetCookieFreeHandshakeHandler.NAME, new RakNetCookieFreeHandshakeHandler());
                         }
                         if (server.getPropertyBoolean("enable-query", true)) {
                             channel.pipeline().addLast("query-handler", new SimpleChannelInboundHandler<DatagramPacket>() {
