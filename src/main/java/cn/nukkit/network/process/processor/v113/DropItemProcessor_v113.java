@@ -32,7 +32,29 @@ public class DropItemProcessor_v113 extends DataPacketProcessor<DropItemPacket_v
         }
 
         PlayerInventory inventory = player.getInventory();
-        Item item = (player.isCreative() || inventory.contains(pk.item)) ? pk.item : inventory.getItemInHand();
+
+        // Round 18-A: align with PM (MPMPESCore Player.php DROP_ITEM_PACKET).
+        // The client declaration is only a locator: if it is not found in the
+        // inventory under the standard contains() equality (damage + compound
+        // tag), reject the drop and resync. Never fall back to the held item:
+        // a tagless declaration can never match a tagged (enchanted/named)
+        // record, and the old fallback dropped whatever happened to be in
+        // hand (or fired an AIR drop event) while the intended item stayed.
+        if (!inventory.contains(pk.item)) {
+            inventory.sendContents(player);
+            return;
+        }
+
+        int slot = inventory.first(pk.item);
+        if (slot == -1) {
+            inventory.sendContents(player);
+            return;
+        }
+
+        // Operate on the server-side record, never on the client declaration:
+        // the record carries the authoritative count and compound tag.
+        // getItem() returns a clone, so it stays intact across removeItem().
+        Item item = inventory.getItem(slot);
 
         PlayerDropItemEvent dropItemEvent = new PlayerDropItemEvent(player, item);
         Server.getInstance().getPluginManager().callEvent(dropItemEvent);
@@ -42,7 +64,11 @@ public class DropItemProcessor_v113 extends DataPacketProcessor<DropItemPacket_v
         }
 
         if (!player.isCreative()) {
-            inventory.removeItem(item);
+            Item[] leftover = inventory.removeItem(item);
+            if (leftover.length > 0) {
+                inventory.sendContents(player);
+                return;
+            }
         }
         Vector3 motion = player.getDirectionVector().multiply(0.4);
 

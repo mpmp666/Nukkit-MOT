@@ -1,7 +1,14 @@
 package cn.nukkit.network.protocol.v014;
 
+import cn.nukkit.blockentity.BlockEntity;
+import cn.nukkit.blockentity.BlockEntitySpawnable;
 import cn.nukkit.level.format.FullChunk;
+import cn.nukkit.nbt.NBTIO;
+import cn.nukkit.network.protocol.ProtocolInfo;
 import cn.nukkit.utils.BinaryStream;
+
+import java.io.IOException;
+import java.nio.ByteOrder;
 
 /**
  * Serializes a MOT chunk into the MCPE 0.14.x whole-column payload:
@@ -15,11 +22,18 @@ import cn.nukkit.utils.BinaryStream;
  * (BlockState legacy id/data), so the values are already 0.14-era numeric
  * id/meta pairs.
  * <p>
- * Known lossy points of this first version (tracked in the project notes):
+ * Known lossy points of this version (tracked in the project notes):
  * only y 0..127 is representable (MOT terrain above that is dropped), only
- * block layer 0 is sent (no extra/block-entity payload yet), and biome
- * colors are approximated per biome id instead of MOT's per-column colors,
- * which MOT does not store.
+ * block layer 0 is sent, and biome colors are approximated per biome id
+ * instead of MOT's per-column colors, which MOT does not store.
+ * <p>
+ * The block-entity tail appends each spawnable tile's spawn compound in
+ * the classic little-endian NBT format (round 18-B): without it a legacy
+ * client re-entering a chunk never learns the tile exists, so
+ * tile-rendered blocks (chests and friends) stay invisible even though
+ * the block, its collision and its inventory are all intact server-side.
+ * This mirrors the PM-lineage chunk assembly, which concatenates every
+ * spawnable's spawn compound after the extra-data count.
  */
 public final class Legacy014ChunkSerializer {
 
@@ -61,6 +75,27 @@ public final class Legacy014ChunkSerializer {
         }
 
         stream.putLInt(0); // no block extra data
+
+        // Block entity data: one classic-format spawn compound per
+        // spawnable tile, concatenated with no count or framing — the
+        // 0.14 client reads compounds until the payload ends. The spawn
+        // compound (not the save compound) is used on purpose: it carries
+        // no Items; inventory reaches the client on container open.
+        // The protocol overload is called with a legacy protocol value:
+        // a few tiles (sign, item frame) pick their compound layout by
+        // protocol, and their no-arg form resolves to the modern layout.
+        // Every current protocol-dependent branch treats all legacy014
+        // protocols alike, so v0_14_3 stands for the whole family here.
+        for (BlockEntity tile : chunk.getBlockEntities().values()) {
+            if (tile instanceof BlockEntitySpawnable spawnable && !tile.closed) {
+                try {
+                    stream.put(NBTIO.write(spawnable.getSpawnCompound(ProtocolInfo.v0_14_3), ByteOrder.LITTLE_ENDIAN, false));
+                } catch (IOException e) {
+                    throw new RuntimeException("Failed to serialize spawn compound for tile " + tile.getClass().getSimpleName()
+                            + " at " + tile.getFloorX() + "," + tile.getFloorY() + "," + tile.getFloorZ(), e);
+                }
+            }
+        }
 
         return stream.getBuffer();
     }

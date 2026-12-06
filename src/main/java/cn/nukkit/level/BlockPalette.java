@@ -247,6 +247,75 @@ public class BlockPalette {
         return replacement;
     }
 
+    /**
+     * 一 runtimeId 被多个 legacy data 共用时的规范反查表：方块名 + 规范化状态签名 → 规范 legacy full id。
+     * <p>
+     * 新一代调色板（786+）把若干旧 data 折叠进同一方块状态：带 cardinal_direction 的方块，
+     * 旧 facing_direction 域的 0（下）/1（上）/2（北）/6/7（别名）五条 data 同为 north 一态。
+     * 反查表按 putIfAbsent 构建时文件第一条（data 0）胜出，而 data 0 在旧朝向域里表示朝下，
+     * 读回即损坏（北向熔炉读回 meta 0，0.14 客户端渲染为火焰面朝下）。经全表审计
+     * （runtime_block_states_1001.dat 全部 783 个多 data 共用组，逐组以 567 代调色板状态
+     * 对照定规范值），只有下表 9 个方块的北向组第一条非规范，规范 data 均为 2（2=北）。
+     * 注册时规范条目以 put 写入，与注册顺序无关地压过别名条目；正向映射不受影响。
+     * <p>
+     * Canonical reverse mappings for runtimeIds shared by several legacy datas. Newer
+     * palettes (786+) fold legacy datas 0/1/2/6/7 of cardinal_direction blocks into the
+     * single "north" state; putIfAbsent reverse registration would resolve north to
+     * data 0 (down in the legacy facing domain), corrupting every read-back. A full-palette
+     * audit (all 783 shared-runtimeId groups in runtime_block_states_1001.dat, canonical
+     * values fixed against the protocol-567 palette) found exactly these 9 blocks whose
+     * first entry is not the canonical data 2 (north). The canonical entry is written with
+     * put at registration time so it wins regardless of registration order; forward
+     * mappings are untouched.
+     */
+    private static final Map<String, Integer> CANONICAL_REVERSE_LEGACY = Map.of(
+            "minecraft:furnace|cardinal_direction=north", BlockID.FURNACE << Block.DATA_BITS | 2,
+            "minecraft:lit_furnace|cardinal_direction=north", BlockID.LIT_FURNACE << Block.DATA_BITS | 2,
+            "minecraft:blast_furnace|cardinal_direction=north", BlockID.BLAST_FURNACE << Block.DATA_BITS | 2,
+            "minecraft:lit_blast_furnace|cardinal_direction=north", BlockID.LIT_BLAST_FURNACE << Block.DATA_BITS | 2,
+            "minecraft:smoker|cardinal_direction=north", BlockID.SMOKER << Block.DATA_BITS | 2,
+            "minecraft:lit_smoker|cardinal_direction=north", BlockID.LIT_SMOKER << Block.DATA_BITS | 2,
+            "minecraft:ender_chest|cardinal_direction=north", BlockID.ENDER_CHEST << Block.DATA_BITS | 2,
+            "minecraft:trapped_chest|cardinal_direction=north", BlockID.TRAPPED_CHEST << Block.DATA_BITS | 2,
+            "minecraft:stonecutter_block|cardinal_direction=north", BlockID.STONECUTTER_BLOCK << Block.DATA_BITS | 2
+    );
+
+    /**
+     * 查该方块状态的规范反查 legacy full id，无规范条目时返回 -1。
+     * <p>
+     * Returns the canonical reverse legacy full id for this block state, or -1 when the
+     * state has no canonical entry. The signature is the block name plus the sorted state
+     * properties with any {@code minecraft:} key prefix stripped, so it matches the same
+     * state across palette generations.
+     */
+    private static int canonicalReverseLegacyId(CompoundTag blockState) {
+        String name = blockState.getString("name");
+        if (name.isEmpty()) {
+            return -1;
+        }
+        CompoundTag states = blockState.getCompound("states");
+        List<String> keys = new ArrayList<>(states.getTags().keySet());
+        keys.sort(null);
+        StringBuilder key = new StringBuilder(name).append('|');
+        for (String property : keys) {
+            if (key.charAt(key.length() - 1) != '|') {
+                key.append(',');
+            }
+            String normalized = property.startsWith("minecraft:")
+                    ? property.substring("minecraft:".length()) : property;
+            key.append(normalized).append('=');
+            Tag tag = states.get(property);
+            if (tag instanceof NumberTag<?> number) {
+                key.append(number.getData().longValue());
+            } else if (tag instanceof StringTag string) {
+                key.append(string.data);
+            } else {
+                key.append(tag);
+            }
+        }
+        return CANONICAL_REVERSE_LEGACY.getOrDefault(key.toString(), -1);
+    }
+
     public synchronized void registerState(int blockId, int data, int runtimeId, CompoundTag blockState) {
         if (this.locked) {
             throw new IllegalStateException("Block palette is already locked!");
@@ -260,6 +329,12 @@ public class BlockPalette {
         int stateHash = Hash.hashBlock(blockState);
         this.stateHashToLegacy.putIfAbsent(stateHash, legacyId);
         this.legacyToHashId.putIfAbsent(legacyId, stateHash);
+        if (legacyId == canonicalReverseLegacyId(blockState)) {
+            // 规范条目压过同 runtimeId/状态哈希的别名条目（无论注册先后）
+            // The canonical entry overrides aliased entries for the same runtimeId/state hash, in any registration order.
+            this.runtimeIdToLegacy.put(runtimeId, legacyId);
+            this.stateHashToLegacy.put(stateHash, legacyId);
+        }
     }
 
     /**
