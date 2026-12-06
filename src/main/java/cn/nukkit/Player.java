@@ -4459,6 +4459,20 @@ public class Player extends EntityHuman implements CommandSender, InventoryHolde
                 && this.kick(PlayerKickEvent.Reason.SERVER_FULL, "disconnectionScreen.serverFull", false);
     }
 
+    /**
+     * MCPE 0.14/0.15 clients only know dimension 0 (overworld) and 1 (nether);
+     * any other value on the wire (e.g. 2, the End) crashes them. When the
+     * receiving player is on a legacy protocol, clamp the dimension to that
+     * known set (nether preserved as-is, everything else falls back to
+     * overworld); modern players get the value unchanged.
+     */
+    static int clampDimensionForLegacy(int protocol, int dimension) {
+        if (ProtocolInfo.isLegacy014(protocol)) {
+            return dimension == Level.DIMENSION_NETHER ? Level.DIMENSION_NETHER : Level.DIMENSION_OVERWORLD;
+        }
+        return dimension;
+    }
+
     protected void completeLoginSequence() {
         if (this.loggedIn) {
             this.server.getLogger().debug("(BUG) Tried to call completeLoginSequence but player is already logged in");
@@ -4505,7 +4519,7 @@ public class Player extends EntityHuman implements CommandSender, InventoryHolde
         startGamePacket.z = (float) this.z;
         startGamePacket.yaw = (float) this.yaw;
         startGamePacket.pitch = (float) this.pitch;
-        startGamePacket.dimension = (byte) (this.level.getDimension() & 0xff);
+        startGamePacket.dimension = (byte) (clampDimensionForLegacy(this.protocol, this.level.getDimension()) & 0xff);
         startGamePacket.worldGamemode = this.getClientFriendlyGamemode(this.gamemode);
         startGamePacket.difficulty = this.server.getDifficulty();
         startGamePacket.spawnX = (int) this.x;
@@ -4701,7 +4715,7 @@ public class Player extends EntityHuman implements CommandSender, InventoryHolde
         startGamePacket.yaw = (float) this.yaw;
         startGamePacket.pitch = (float) this.pitch;
         startGamePacket.seed = -1;
-        startGamePacket.dimension = (byte) (this.level.getDimension() & 0xff);
+        startGamePacket.dimension = (byte) (clampDimensionForLegacy(this.protocol, this.level.getDimension()) & 0xff);
         startGamePacket.worldGamemode = this.getClientFriendlyGamemode(this.gamemode);
         startGamePacket.difficulty = this.server.getDifficulty();
         startGamePacket.spawnX = (int) spawnPosition.x;
@@ -9810,7 +9824,7 @@ public class Player extends EntityHuman implements CommandSender, InventoryHolde
         this.dimensionChangeInProgress = true;
 
         ChangeDimensionPacket changeDimensionPacket = new ChangeDimensionPacket();
-        changeDimensionPacket.dimension = dimension;
+        changeDimensionPacket.dimension = clampDimensionForLegacy(this.protocol, dimension);
         changeDimensionPacket.x = (float) this.x;
         changeDimensionPacket.y = (float) this.y;
         changeDimensionPacket.z = (float) this.z;
