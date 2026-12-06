@@ -23,6 +23,24 @@ public final class Legacy014Metadata {
     }
 
     public static byte[] write(EntityMetadata metadata) {
+        return write(metadata, false);
+    }
+
+    /**
+     * The 0.15.x variant of this stream (phase 2 of the 0.15 line): the
+     * same entries, except the key-24 byte is not written here — it is
+     * part of the lead pair appended before the terminator by
+     * {@code Legacy015Metadata}: key 23 (LONG) = -1 and key 24 (BYTE) = 0.
+     * A 0.15 client that never sees key 23 defaults its lead holder to
+     * entity 0 and renders every mob as leashed; the pair is the exact
+     * injection the Genisys multi-protocol bridge appended in production
+     * ({@code MultiProtocol::writeMetadata15}).
+     */
+    public static byte[] write015(EntityMetadata metadata) {
+        return write(metadata, true);
+    }
+
+    private static byte[] write(EntityMetadata metadata, boolean for015) {
         BinaryStream stream = new BinaryStream();
 
         long flags = metadata.exists(Entity.DATA_FLAGS) ? metadata.getLong(Entity.DATA_FLAGS) : 0L;
@@ -51,14 +69,28 @@ public final class Legacy014Metadata {
             }
         }
 
-        // No lead-holder entry: PocketMine-MP's 0.14 dictionary has no such
-        // key, and the value cannot be encoded safely anyway — the only
-        // 8-byte type in the 0.14 table is LONG (type id 8), which does not
-        // fit the 3-bit type field of the entry header; the header this
-        // writer previously emitted (type 7) reads back as ROTATION
-        // (3 little-endian floats, 12 bytes) to a 0.14 parser, over-running
-        // the 8 written bytes and desynchronising the rest of the blob.
-        putByte(stream, 24, hasFlag(flags, Entity.DATA_FLAG_LEASHED) ? 1 : 0);
+        // No lead-holder entry in the 0.14 stream: PocketMine-MP's 0.14
+        // dictionary has no such key, and the value cannot be encoded
+        // safely anyway — the only 8-byte type in the 0.14 table is LONG
+        // (type id 8), which does not fit the 3-bit type field of the
+        // entry header; the header this writer previously emitted
+        // (type 7) reads back as ROTATION (3 little-endian floats,
+        // 12 bytes) to a 0.14 parser, over-running the 8 written bytes
+        // and desynchronising the rest of the blob.
+        // The 0.15 table renumbered its types (there type 7 IS the
+        // 8-byte long), so the 0.15 variant appends the lead pair before
+        // the terminator instead: key 23 (type 7, LONG) = -1 (no holder)
+        // and key 24 (type 0, BYTE) = 0 — byte-for-byte the production
+        // injection. The 0.14 stream's own key-24 byte (the leashed
+        // flag) is skipped for 0.15 because the pair carries key 24
+        // itself; writing both would put the key on the wire twice.
+        if (!for015) {
+            putByte(stream, 24, hasFlag(flags, Entity.DATA_FLAG_LEASHED) ? 1 : 0);
+        } else {
+            stream.putByte((byte) ((7 << 5) | 23));
+            stream.putLLong(-1);
+            putByte(stream, 24, 0);
+        }
 
         stream.putByte((byte) 0x7f);
         return stream.getBuffer();

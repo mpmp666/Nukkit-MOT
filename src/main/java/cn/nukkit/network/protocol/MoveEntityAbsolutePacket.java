@@ -82,6 +82,21 @@ public class MoveEntityAbsolutePacket extends DataPacket {
     public void encode() {
         this.reset();
         if (ProtocolInfo.isLegacy014(this.protocol)) {
+            if (ProtocolInfo.isLegacy015(this.protocol)) {
+                // MCPE 0.15.x MoveEntity is a single-entity packet with no
+                // count: big-endian id, big-endian position floats, then
+                // the three rotations as byte angles in pitch/yaw/headYaw
+                // order (24 bytes on the wire including the packet id;
+                // Genisys bridge ground truth).
+                this.putLong(this.eid);
+                this.putFloat((float) this.x);
+                this.putFloat((float) this.y);
+                this.putFloat((float) this.z);
+                this.putRotationByte(this.pitch);
+                this.putRotationByte(this.yaw);
+                this.putRotationByte(this.headYaw);
+                return;
+            }
             // MCPE 0.14.x MoveEntity carries a big-endian entity count
             // followed by per-entity big-endian id/position/rotation floats.
             this.putInt(1);

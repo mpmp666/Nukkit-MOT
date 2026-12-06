@@ -209,9 +209,19 @@ public class TextPacket extends DataPacket {
     /**
      * MCPE 0.14.x TextPacket: type byte followed by uint16-prefixed strings.
      * Whisper/announcement collapse to system messages, as in Nukkit-Retro.
+     * <p>
+     * Round 17: the wire type byte is in the 0.14 generation's numbering
+     * (TIP=4, SYSTEM=5), MOT's fields are in the modern numbering (TIP=5,
+     * SYSTEM=6), so the byte is translated through the version profile
+     * before dispatch. Without this, an inbound TIP (wire 4) matched no
+     * case and its message was dropped, and an inbound SYSTEM (wire 5)
+     * was misread as TYPE_TIP.
      */
     private void decode014() {
-        this.type = (byte) this.getByte();
+        byte wireType = (byte) this.getByte();
+        cn.nukkit.network.protocol.v014.LegacyVersionProfile profile =
+                cn.nukkit.network.protocol.v014.LegacyVersionProfile.forProtocol(this.protocol);
+        this.type = (byte) (profile != null ? profile.textTypeIn(wireType & 0xff) : wireType);
         switch (this.type) {
             case TYPE_POPUP, TYPE_CHAT, TYPE_WHISPER, TYPE_ANNOUNCEMENT -> {
                 this.source = cn.nukkit.network.protocol.v014.Legacy014Codec.getString(this);
@@ -232,11 +242,49 @@ public class TextPacket extends DataPacket {
 
     private void encode014() {
         byte type = this.type;
+        if (type == TYPE_TRANSLATION) {
+            // Round 13 (new-name audit item N1): a legacy client's language
+            // table holds only its own generation's keys. Every post-0.14
+            // key MOT can send it — the bed respawn confirmation, the
+            // freeze/magma death causes, the newer command-feedback keys,
+            // effect-name parameters, the lowercase entity.wolf.name —
+            // misses there and the client shows the raw key text. Deliver
+            // translation packets to legacy sessions the way
+            // Player.sendTranslation already does when the server language
+            // is forced: fully translated server-side (message key,
+            // embedded keys and parameter keys all resolved against the
+            // server language) and sent as TYPE_RAW, which is type 0 in
+            // both generations. Done in the encoder with local values
+            // only — the packet's fields are not mutated — so every
+            // producer is covered (sendTranslation callers and direct
+            // TranslationContainer construction alike) and no other
+            // session's encoding of a shared packet can be affected.
+            Server server = Server.getInstance();
+            if (server != null && server.getLanguage() != null) {
+                String translated = server.getLanguage().translateString(this.message, this.parameters);
+                this.putByte(TYPE_RAW);
+                cn.nukkit.network.protocol.v014.Legacy014Codec.putString(this, translated);
+                return;
+            }
+        }
         if (type == TYPE_WHISPER || type == TYPE_ANNOUNCEMENT || type == TYPE_OBJECT
                 || type == TYPE_OBJECT_WHISPER || type == TYPE_OBJECT_ANNOUNCEMENT) {
             type = TYPE_SYSTEM;
         }
-        this.putByte(type);
+        if (type == TYPE_JUKEBOX_POPUP) {
+            // The 0.14 generation has no jukebox popup type; its slot in
+            // the old numbering (4) is TIP, so the raw value must never
+            // reach the wire. The closest old form is POPUP, whose body
+            // (source + message) the switch below already writes.
+            type = TYPE_POPUP;
+        }
+        // Round 17: translate the (collapsed) modern type into this
+        // family's wire numbering (TIP 5 -> 4, SYSTEM 6 -> 5; RAW, CHAT,
+        // TRANSLATION and POPUP share their values). The body switch below
+        // stays keyed on the modern type; only the written byte changes.
+        cn.nukkit.network.protocol.v014.LegacyVersionProfile profile =
+                cn.nukkit.network.protocol.v014.LegacyVersionProfile.forProtocol(this.protocol);
+        this.putByte((byte) (profile != null ? profile.textTypeOut(type) : type));
         switch (type) {
             case TYPE_POPUP, TYPE_CHAT -> {
                 cn.nukkit.network.protocol.v014.Legacy014Codec.putString(this, this.source);

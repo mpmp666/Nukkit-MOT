@@ -465,6 +465,10 @@ public class Utils {
             case ProtocolInfo.v0_14_1 -> "0.14.1";
             case ProtocolInfo.v0_14_2 -> "0.14.2";
             case ProtocolInfo.v0_14_3 -> "0.14.3";
+            case ProtocolInfo.v0_15_0 -> "0.15.0";
+            case ProtocolInfo.v0_15_2 -> "0.15.2";
+            case ProtocolInfo.v0_15_4 -> "0.15.4";
+            case ProtocolInfo.v0_15_10 -> "0.15.10";
             case ProtocolInfo.v1_1_0 -> "1.1.0";
             case ProtocolInfo.v1_2_0 -> "1.2.0";
             case ProtocolInfo.v1_2_5_11, ProtocolInfo.v1_2_5 -> "1.2.5";

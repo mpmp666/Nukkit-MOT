@@ -36,9 +36,14 @@ public class SetEntityDataPacket extends DataPacket {
     public void encode() {
         this.reset();
         if (ProtocolInfo.isLegacy014(this.protocol)) {
-            // MCPE 0.14.x: big-endian entity id + fixed-dictionary metadata
+            // MCPE 0.14.x: big-endian entity id + fixed-dictionary metadata.
+            // 0.15.x takes the same layout through its own metadata writer,
+            // which appends the lead pair (key 23 = -1, key 24 = 0) the
+            // 0.15 client requires; see Legacy015Metadata.
             this.putLong(this.eid);
-            this.put(cn.nukkit.network.protocol.v014.Legacy014Metadata.write(this.metadata));
+            this.put(ProtocolInfo.isLegacy015(this.protocol)
+                    ? cn.nukkit.network.protocol.v015.Legacy015Metadata.write(this.metadata)
+                    : cn.nukkit.network.protocol.v014.Legacy014Metadata.write(this.metadata));
             return;
         }
         if (protocol < ProtocolInfo.v1_2_0) {

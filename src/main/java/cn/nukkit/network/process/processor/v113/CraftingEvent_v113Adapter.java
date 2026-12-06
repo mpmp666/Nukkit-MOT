@@ -7,6 +7,8 @@ import cn.nukkit.inventory.*;
 import cn.nukkit.inventory.transaction.CraftingTransaction;
 import cn.nukkit.inventory.transaction.ItemStackRequestCraftingTransaction;
 import cn.nukkit.item.Item;
+import cn.nukkit.network.protocol.v014.LegacyRecipeBook;
+import cn.nukkit.network.protocol.v014.LegacyVersionProfile;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -68,6 +70,20 @@ final class CraftingEvent_v113Adapter {
             return false;
         }
 
+        return settle(player, recipe, ingredients) == null;
+    }
+
+    /**
+     * 事件审核 + 背包结算尾段，现代与 legacy 两条校验路径共用。
+     * Shared event + settlement tail for the modern and legacy validation paths.
+     *
+     * @return null on success, otherwise a rejection reason
+     *         ("event_cancelled" / "settlement_failed")
+     */
+    private static String settle(Player player, CraftingRecipe recipe, List<Item> ingredients) {
+        PlayerInventory inventory = player.getInventory();
+        Item result = recipe.getResult();
+
         // 潜影盒只继承盒子 NBT，避免命名染料覆盖盒内物品。
         // Shulker results inherit box NBT, never named-dye or client-output NBT.
         if (recipe instanceof UserDataShapelessRecipe) {
@@ -89,14 +105,14 @@ final class CraftingEvent_v113Adapter {
         CraftItemEvent event = new CraftItemEvent(transaction);
         player.getServer().getPluginManager().callEvent(event);
         if (event.isCancelled()) {
-            return false;
+            return "event_cancelled";
         }
 
         // 插件可经 transaction.setPrimaryOutput() 改写产物，结算必须使用事件后的产物。
         // Plugins may rewrite the output via setPrimaryOutput(); settle the post-event output.
         Item eventOutput = transaction.getPrimaryOutput();
         if (eventOutput == null || eventOutput.isNull()) {
-            return false;
+            return "settlement_failed";
         }
         Item settled = eventOutput.clone();
 
@@ -104,7 +120,7 @@ final class CraftingEvent_v113Adapter {
         // Re-reserve after the crafting event, which may have changed the inventory.
         int[] used = player.isCreative() ? new int[inventory.getSize()] : reserveIngredients(inventory, ingredients);
         if (used == null) {
-            return false;
+            return "settlement_failed";
         }
         List<Item> results = new ArrayList<>();
         results.add(settled);
@@ -116,7 +132,7 @@ final class CraftingEvent_v113Adapter {
         }
         List<Item> leftovers = settleInventory(player, used, results);
         if (leftovers == null) {
-            return false;
+            return "settlement_failed";
         }
         for (Item leftover : leftovers) {
             if (leftover != null && !leftover.isNull() && leftover.getCount() > 0) {
@@ -126,7 +142,241 @@ final class CraftingEvent_v113Adapter {
 
         CraftingTransaction.awardCraftingAchievement(player, settled);
 
-        return true;
+        return null;
+    }
+
+    // ------------------------------------------------------------------
+    // Legacy (0.14-era) semantic validation.
+    //
+    // A real 0.14 client does not send a physical grid snapshot: its
+    // CraftingEvent input echoes the recipe's own ingredient templates
+    // (PM ground truth — MPMPESCore normalizes exactly this: damage
+    // -1/0xFFFF becomes a wildcard and each of the first nine entries
+    // counts as one unit). Templates built from damage -1 carry raw
+    // meta 0xFFFF, which the strict snapshot matcher above can never
+    // reserve against real inventory items (raw meta 0..15), so every
+    // wildcard-ingredient recipe was rejected on real clients while
+    // programmatic grid events passed. The legacy path therefore
+    // validates the way PM does: normalize both sides to unit bags,
+    // compare as multisets with wildcard-damage semantics, locate the
+    // consumed units in the real inventory, then settle through the
+    // shared tail.
+    // ------------------------------------------------------------------
+
+    /** One normalized ingredient unit: an item id plus a damage constraint. */
+    private static final class Unit {
+        final int id;
+        final boolean wildcard;
+        final int damage;
+
+        Unit(int id, boolean wildcard, int damage) {
+            this.id = id;
+            this.wildcard = wildcard;
+            this.damage = damage;
+        }
+    }
+
+    private static boolean isWildcard(Item item) {
+        // Two wildcard representations exist side by side (PM treats both
+        // damage -1 and 0xFFFF as "any damage"):
+        //  - factory-built recipe templates (Item.get(id, -1, n)): the
+        //    constructor leaves meta unset, so hasMeta() is false;
+        //  - network-decoded client echoes: Legacy014Codec reads the wire
+        //    damage as an unsigned short, so -1 arrives as raw meta
+        //    0xFFFF with hasMeta() true (Item.getDamage() masks it to 0,
+        //    so a raw-meta probe is the only way to tell it from a real
+        //    damage-0 item).
+        if (!item.hasMeta()) {
+            return true;
+        }
+        Item probe = Item.get(item.getId(), 0, 1);
+        probe.setDamage(-1); // raw meta 0xFFFF
+        return item.equals(probe, true, false);
+    }
+
+    private static Unit unitOf(Item item) {
+        if (item == null || item.isNull()) {
+            return null;
+        }
+        boolean wild = isWildcard(item);
+        return new Unit(item.getId(), wild, wild ? 0 : item.getDamage());
+    }
+
+    /** PM input normalization: air stripped, first nine entries count one unit each. */
+    private static List<Unit> inputUnits(Item[] input) {
+        List<Unit> units = new ArrayList<>();
+        if (input == null) {
+            return units;
+        }
+        for (int i = 0; i < input.length; i++) {
+            Unit unit = unitOf(input[i]);
+            if (unit == null) {
+                continue;
+            }
+            int n = i < 9 ? 1 : Math.max(1, input[i].getCount());
+            for (int k = 0; k < n; k++) {
+                units.add(unit);
+            }
+        }
+        return units;
+    }
+
+    private static List<Unit> recipeUnits(CraftingRecipe recipe) {
+        List<Unit> units = new ArrayList<>();
+        if (recipe instanceof ShapedRecipe shaped) {
+            for (int y = 0; y < shaped.getHeight(); y++) {
+                for (int x = 0; x < shaped.getWidth(); x++) {
+                    Item cell = shaped.getIngredient(x, y);
+                    Unit unit = unitOf(cell);
+                    if (unit != null) {
+                        for (int k = 0; k < Math.max(1, cell.getCount()); k++) {
+                            units.add(unit);
+                        }
+                    }
+                }
+            }
+        } else if (recipe instanceof ShapelessRecipe shapeless) {
+            for (Item ingredient : shapeless.getIngredientList()) {
+                Unit unit = unitOf(ingredient);
+                if (unit != null) {
+                    for (int k = 0; k < Math.max(1, ingredient.getCount()); k++) {
+                        units.add(unit);
+                    }
+                }
+            }
+        }
+        return units;
+    }
+
+    private static boolean unitMatches(Unit recipeUnit, Unit inputUnit) {
+        return recipeUnit.id == inputUnit.id
+                && (recipeUnit.wildcard || inputUnit.wildcard
+                    || recipeUnit.damage == inputUnit.damage);
+    }
+
+    /** Bipartite pairing of recipe units to input units; returns input->recipe indices or null. */
+    private static int[] pairUnits(List<Unit> recipeUnits, List<Unit> inputUnits) {
+        if (recipeUnits.size() != inputUnits.size()) {
+            return null;
+        }
+        int[] matched = new int[inputUnits.size()];
+        Arrays.fill(matched, -1);
+        for (int r = 0; r < recipeUnits.size(); r++) {
+            if (!assignUnit(r, recipeUnits, inputUnits, matched, new boolean[inputUnits.size()])) {
+                return null;
+            }
+        }
+        return matched;
+    }
+
+    private static boolean assignUnit(int recipeIdx, List<Unit> recipeUnits, List<Unit> inputUnits,
+                                      int[] matched, boolean[] visited) {
+        for (int i = 0; i < inputUnits.size(); i++) {
+            if (visited[i] || !unitMatches(recipeUnits.get(recipeIdx), inputUnits.get(i))) {
+                continue;
+            }
+            visited[i] = true;
+            if (matched[i] < 0 || assignUnit(matched[i], recipeUnits, inputUnits, matched, visited)) {
+                matched[i] = recipeIdx;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Legacy semantic validation + settlement.
+     *
+     * @return null on success, otherwise the rejection reason
+     */
+    static String executeLegacy(Player player, CraftingRecipe recipe, Item[] input, Item[] output) {
+        if (recipe.requiresCraftingTable() && !hasCraftingTable(player)) {
+            return "table_required";
+        }
+        Item result = recipe.getResult();
+        if (result == null || result.isNull()) {
+            return "invalid_recipe";
+        }
+        if (!matchesOutput(output, result)) {
+            return "output_mismatch";
+        }
+        List<Unit> want = recipeUnits(recipe);
+        List<Unit> got = inputUnits(input);
+        int[] pairing = pairUnits(want, got);
+        if (pairing == null) {
+            return "ingredient_mismatch";
+        }
+
+        List<Item> ingredients = new ArrayList<>();
+        if (player.isCreative()) {
+            // Creative consumes nothing; representative units are only
+            // carried into the event/transaction, as on the modern path.
+            for (Unit unit : got) {
+                ingredients.add(Item.get(unit.id, unit.wildcard ? -1 : unit.damage, 1));
+            }
+        } else {
+            PlayerInventory inventory = player.getInventory();
+            int[] slotUse = new int[inventory.getSize()];
+            for (int i = 0; i < got.size(); i++) {
+                Unit unit = got.get(i);
+                Unit paired = want.get(pairing[i]);
+                // Written as branches on purpose: a nested ternary mixing
+                // int and null would unbox the null (both-wildcard) case.
+                Integer constraint;
+                if (!unit.wildcard) {
+                    constraint = unit.damage;
+                } else if (!paired.wildcard) {
+                    constraint = paired.damage;
+                } else {
+                    constraint = null;
+                }
+                Item found = null;
+                for (int slot = 0; slot < inventory.getSize(); slot++) {
+                    Item current = inventory.getItem(slot);
+                    if (current == null || current.isNull() || current.getId() != unit.id) {
+                        continue;
+                    }
+                    if (constraint != null && current.getDamage() != constraint.intValue()) {
+                        continue;
+                    }
+                    if (current.getCount() - slotUse[slot] < 1) {
+                        continue;
+                    }
+                    slotUse[slot]++;
+                    found = current.clone();
+                    found.setCount(1);
+                    break;
+                }
+                if (found == null) {
+                    return "insufficient_inventory";
+                }
+                ingredients.add(found);
+            }
+        }
+        return settle(player, recipe, ingredients);
+    }
+
+    /**
+     * Fallback recipe resolution for legacy clients whose request UUID is
+     * not in the book registry: match by result item plus the normalized
+     * ingredient multiset. Returns the first matching book recipe or null.
+     */
+    static CraftingRecipe matchLegacyByContent(LegacyVersionProfile profile, Item[] input, Item[] output) {
+        if (output == null || output.length == 0 || output[0] == null || output[0].isNull()) {
+            return null;
+        }
+        List<Unit> got = inputUnits(input);
+        for (CraftingRecipe recipe : LegacyRecipeBook.recipes(profile)) {
+            Item result = recipe.getResult();
+            if (result == null || result.isNull()) {
+                continue;
+            }
+            if (matchesOutput(output, result)
+                    && pairUnits(recipeUnits(recipe), got) != null) {
+                return recipe;
+            }
+        }
+        return null;
     }
 
     /**

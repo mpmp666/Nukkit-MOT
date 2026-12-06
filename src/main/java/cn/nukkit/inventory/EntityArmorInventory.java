@@ -6,6 +6,7 @@ import cn.nukkit.item.Item;
 import cn.nukkit.network.protocol.InventoryContentPacket;
 import cn.nukkit.network.protocol.InventorySlotPacket;
 import cn.nukkit.network.protocol.MobArmorEquipmentPacket;
+import cn.nukkit.network.protocol.ProtocolInfo;
 import cn.nukkit.network.protocol.types.inventory.ContainerSlotType;
 import cn.nukkit.network.protocol.types.inventory.FullContainerName;
 
@@ -94,7 +95,11 @@ public class EntityArmorInventory extends BaseInventory {
 
     @Override
     public void sendSlot(int index, Player player) {
-        if (player == this.holder) {
+        // Fix D (D6, defensive): the holder branch is unreachable today (the
+        // holder is never a Player), but if a Player ever becomes the holder,
+        // a legacy014/015 holder must take the MobArmorEquipmentPacket path
+        // like any viewer — InventorySlotPacket has no legacy wire format.
+        if (player == this.holder && !ProtocolInfo.isLegacy014(player.protocol)) {
             InventorySlotPacket inventorySlotPacket = new InventorySlotPacket();
             int id = player.getWindowId(this);
             inventorySlotPacket.inventoryId = id;
@@ -120,7 +125,9 @@ public class EntityArmorInventory extends BaseInventory {
 
     @Override
     public void sendContents(Player player) {
-        if (player == this.holder) {
+        // Fix D (D6, defensive): see sendSlot — legacy holder (hypothetical)
+        // falls through to the MobArmorEquipmentPacket path.
+        if (player == this.holder && !ProtocolInfo.isLegacy014(player.protocol)) {
             InventoryContentPacket inventoryContentPacket = new InventoryContentPacket();
             int id = player.getWindowId(this);
             inventoryContentPacket.inventoryId = id;

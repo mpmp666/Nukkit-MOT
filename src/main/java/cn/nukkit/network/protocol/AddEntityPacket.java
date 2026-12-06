@@ -241,6 +241,7 @@ public class AddEntityPacket extends DataPacket {
                     }
                 }
             }
+            boolean legacy015 = ProtocolInfo.isLegacy015(this.protocol);
             this.putLong(this.entityRuntimeId);
             this.putInt(wireType);
             this.putFloat(this.x);
@@ -249,9 +250,21 @@ public class AddEntityPacket extends DataPacket {
             this.putFloat(this.speedX);
             this.putFloat(this.speedY);
             this.putFloat(this.speedZ);
-            this.putFloat(this.yaw);
-            this.putFloat(this.pitch);
-            this.put(cn.nukkit.network.protocol.v014.Legacy014Metadata.write(this.metadata));
+            if (legacy015) {
+                // MCPE 0.15.x delta (Genisys bridge ground truth): the
+                // rotation floats are written in byte-angle units
+                // (degrees * 0.71111) and a zero modifiers int follows
+                // before the metadata, which itself carries the 0.15
+                // lead pair (see Legacy015Metadata).
+                this.putFloat(this.yaw * 0.71111f);
+                this.putFloat(this.pitch * 0.71111f);
+                this.putInt(0);
+                this.put(cn.nukkit.network.protocol.v015.Legacy015Metadata.write(this.metadata));
+            } else {
+                this.putFloat(this.yaw);
+                this.putFloat(this.pitch);
+                this.put(cn.nukkit.network.protocol.v014.Legacy014Metadata.write(this.metadata));
+            }
             this.putShort(0);
             return;
         }

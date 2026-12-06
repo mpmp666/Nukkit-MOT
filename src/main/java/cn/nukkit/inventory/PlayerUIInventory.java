@@ -69,7 +69,10 @@ public class PlayerUIInventory extends BaseInventory {
         for (Player p : target) {
             if (p == this.getHolder()) {
                 pk.inventoryId = ContainerIds.UI;
-                if (p.protocol < ProtocolInfo.v1_16_0) {
+                // Fix D (D3): legacy014/015 has no InventorySlotPacket wire
+                // format; the < v1_16_0 branch must not include the legacy
+                // ranges (its real audience is 1.2-1.16).
+                if (p.protocol < ProtocolInfo.v1_16_0 && !ProtocolInfo.isLegacy014(p.protocol)) {
                     p.dataPacket(pk);
                 }
             } else {
@@ -80,7 +83,7 @@ public class PlayerUIInventory extends BaseInventory {
                     continue;
                 }
                 pk.inventoryId = id;
-                if (p.protocol < ProtocolInfo.v1_16_0) {
+                if (p.protocol < ProtocolInfo.v1_16_0 && !ProtocolInfo.isLegacy014(p.protocol)) {
                     p.dataPacket(pk);
                 }
             }
@@ -104,7 +107,9 @@ public class PlayerUIInventory extends BaseInventory {
         for (Player p : target) {
             if (p == this.getHolder()) {
                 pk.inventoryId = ContainerIds.UI;
-                if (p.protocol < ProtocolInfo.v1_16_0) {
+                // Fix D (D3): same legacy gate as sendSlot above — the
+                // InventoryContentPacket form has no legacy wire format.
+                if (p.protocol < ProtocolInfo.v1_16_0 && !ProtocolInfo.isLegacy014(p.protocol)) {
                     p.dataPacket(pk);
                 }
             } else {
@@ -115,7 +120,7 @@ public class PlayerUIInventory extends BaseInventory {
                     continue;
                 }
                 pk.inventoryId = id;
-                if (p.protocol < ProtocolInfo.v1_16_0) {
+                if (p.protocol < ProtocolInfo.v1_16_0 && !ProtocolInfo.isLegacy014(p.protocol)) {
                     p.dataPacket(pk);
                 }
             }

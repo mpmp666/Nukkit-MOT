@@ -43,6 +43,20 @@ public class ChangeDimensionPacket extends DataPacket {
     public void encode() {
         this.reset();
         if (ProtocolInfo.isLegacy014(this.protocol)) {
+            if (ProtocolInfo.isLegacy015(this.protocol)) {
+                // MCPE 0.15.x: dimension byte, the target position as
+                // three big-endian floats, then the respawn byte
+                // (Genisys bridge ground truth; the bridge filled the
+                // position with zeros because the teleport that follows
+                // carries it anyway — MOT's packet holds the real target,
+                // which is written here).
+                this.putByte((byte) this.dimension);
+                this.putFloat(this.x);
+                this.putFloat(this.y);
+                this.putFloat(this.z);
+                this.putByte((byte) (this.respawn ? 1 : 0));
+                return;
+            }
             // MCPE 0.14.x (PocketMine-MP ground truth): dimension byte plus
             // a zero byte; coordinates arrive via Respawn/MovePlayer.
             this.putByte((byte) this.dimension);

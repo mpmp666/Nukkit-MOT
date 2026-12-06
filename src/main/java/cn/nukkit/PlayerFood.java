@@ -7,6 +7,8 @@ import cn.nukkit.event.entity.EntityRegainHealthEvent;
 import cn.nukkit.event.player.PlayerFoodLevelChangeEvent;
 import cn.nukkit.item.food.Food;
 import cn.nukkit.level.GameRule;
+import cn.nukkit.network.protocol.ProtocolInfo;
+import cn.nukkit.network.protocol.UpdateAttributesPacket;
 import cn.nukkit.potion.Effect;
 
 /**
@@ -130,7 +132,26 @@ public class PlayerFood {
 
     public void sendFoodLevel(int foodLevel) {
         if (this.player.spawned) {
-            this.player.setAttribute(Attribute.getAttribute(Attribute.MAX_HUNGER).setValue(foodLevel).setDefaultValue(getMaxLevel()));
+            Attribute hunger = Attribute.getAttribute(Attribute.MAX_HUNGER).setValue(foodLevel).setDefaultValue(getMaxLevel());
+            if (ProtocolInfo.isLegacy014(this.player.protocol)) {
+                // Round 13 annex 13-S: the stock change packet carries
+                // hunger alone, so a legacy client's saturation would
+                // stay at its built-in default (5.0) however the server
+                // value moves (round-13 acceptance, item 1').
+                // PocketMine-MP syncs saturation with the food data;
+                // ride the same packet (no new send trigger), legacy
+                // sessions only -- other protocols keep the single-entry
+                // packet byte-identical. Saturation is clamped to the
+                // food level carried in the same packet, matching the
+                // invariant PlayerFood maintains server-side.
+                UpdateAttributesPacket pk = new UpdateAttributesPacket();
+                pk.entityId = this.player.getId();
+                pk.entries = new Attribute[]{hunger,
+                        Attribute.getAttribute(Attribute.SATURATION).setValue(Math.max(0f, Math.min(this.foodSaturationLevel, foodLevel)))};
+                this.player.dataPacket(pk);
+            } else {
+                this.player.setAttribute(hunger);
+            }
         }
     }
 

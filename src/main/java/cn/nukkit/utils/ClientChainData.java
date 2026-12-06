@@ -354,8 +354,47 @@ public final class ClientChainData implements LoginChainData {
     public static JsonObject decodeToken(String token) {
         String[] base = token.split("\\.", 5);
         if (base.length < 2) return null;
-        return GSON.fromJson(new String((Server.getInstance().netEaseMode ? Base64.getUrlDecoder() : Base64.getDecoder())
-                .decode(base[1]), StandardCharsets.UTF_8), JsonObject.class);
+        return GSON.fromJson(new String(decodeJwtPayloadSegment(base[1]), StandardCharsets.UTF_8), JsonObject.class);
+    }
+
+    /**
+     * Decodes a JWT payload segment tolerantly. JWT segments are
+     * base64url by specification, but the stock decoder for non-NetEase
+     * logins is the standard-alphabet one, which happens to work only
+     * while a payload segment contains no {@code -} or {@code _} — a
+     * property of the payload bytes, not of the client: a genuine
+     * MCPE 0.15.x client (the first JWT-era generation) whose skin-token
+     * payload does contain them was rejected as an invalid login. The
+     * configured decoder is tried first so every token that parses today
+     * parses identically; the other alphabet and a normalised
+     * (url-safe translated, padding restored) form follow, and a segment
+     * no form can decode rethrows the original failure, so malformed
+     * tokens are rejected exactly as before. Only the payload segment is
+     * decoded here — signature material is never rewritten.
+     */
+    private static byte[] decodeJwtPayloadSegment(String segment) {
+        Base64.Decoder primary = Server.getInstance().netEaseMode ? Base64.getUrlDecoder() : Base64.getDecoder();
+        Base64.Decoder secondary = Server.getInstance().netEaseMode ? Base64.getDecoder() : Base64.getUrlDecoder();
+        IllegalArgumentException failure;
+        try {
+            return primary.decode(segment);
+        } catch (IllegalArgumentException e) {
+            failure = e;
+        }
+        try {
+            return secondary.decode(segment);
+        } catch (IllegalArgumentException ignored) {
+        }
+        String normalized = segment.replace('-', '+').replace('_', '/');
+        int remainder = normalized.length() % 4;
+        if (remainder > 0) {
+            normalized += "====".substring(remainder);
+        }
+        try {
+            return Base64.getDecoder().decode(normalized);
+        } catch (IllegalArgumentException ignored) {
+        }
+        throw failure;
     }
 
     protected AuthPayload readAuthJwt(String authJwt) {

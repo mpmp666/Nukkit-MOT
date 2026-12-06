@@ -16,6 +16,10 @@ public interface ProtocolInfo {
     int v0_14_1 = 46;
     int v0_14_2 = 60;
     int v0_14_3 = 70;
+    int v0_15_0 = 81;
+    int v0_15_2 = 82;
+    int v0_15_4 = 83;
+    int v0_15_10 = 84;
     int v1_1_0 = 113;
     int v1_2_0 = 137;
     int v1_2_5_11 = 140;
@@ -124,6 +128,7 @@ public interface ProtocolInfo {
 
     List<Integer> SUPPORTED_PROTOCOLS = Ints.asList(
         v0_14_0, v0_14_1, v0_14_2, v0_14_3,
+        v0_15_0, v0_15_2, v0_15_4, v0_15_10,
         v1_1_0, v1_2_0, v1_2_5_11, v1_2_5, v1_2_6, v1_2_7, v1_2_10, v1_2_13, v1_2_13_11, v1_4_0, v1_5_0, v1_6_0_5, v1_6_0, v1_7_0,
         v1_8_0, v1_9_0, v1_10_0, v1_11_0, v1_12_0, v1_13_0, v1_14_0, v1_14_60, v1_16_0, v1_16_20, v1_16_100_0, v1_16_100_51,
         v1_16_100_52, v1_16_100, v1_16_200_51, v1_16_200, v1_16_210_50, v1_16_210_53, v1_16_210, v1_16_220, v1_16_230_50, v1_16_230,
@@ -567,12 +572,34 @@ public interface ProtocolInfo {
     }
 
     /**
-     * Whether the protocol belongs to the MCPE 0.14.x family (45/46/60/70),
-     * whose wire format, login flow and packet numbering predate the 1.0-era
-     * renumbering. The range also covers the unassigned numbers between the
-     * four real versions; no client ever negotiates those.
+     * Whether the protocol belongs to the pre-1.0 legacy wire family served
+     * by the legacy packet pools: MCPE 0.14.x (45/46/60/70) and MCPE 0.15.x
+     * (81/82/83/84). The two families share the batch framing, the field
+     * layouts of every packet the 0.15 renumbering carried over unchanged,
+     * the no-resource-pack login flow and the legacy codec primitives; they
+     * differ in packet numbering, the login packet's shape and a short list
+     * of field-level deltas (see the v015 research notes). The ranges also
+     * cover the unassigned numbers between the real versions of each
+     * family; no client ever negotiates those.
+     * <p>
+     * The name is historical (the 0.14 family came first); every call site
+     * means "legacy family" and now gets the 0.15 family as well. Checks
+     * that must distinguish the two use {@link #isLegacy015(int)} or the
+     * strict 0.14 range test inline.
      */
     static boolean isLegacy014(int protocol) {
-        return protocol >= v0_14_0 && protocol <= v0_14_3;
+        return (protocol >= v0_14_0 && protocol <= v0_14_3)
+                || (protocol >= v0_15_0 && protocol <= v0_15_10);
+    }
+
+    /**
+     * Whether the protocol belongs to the MCPE 0.15.x family (81/82/83/84)
+     * specifically: the 0xFE-framed, renumbered-id family with the JWT-era
+     * login. Session classification, the v015 packet pool and 0.15-only
+     * wire deltas key on this; shared legacy mechanisms key on
+     * {@link #isLegacy014(int)}.
+     */
+    static boolean isLegacy015(int protocol) {
+        return protocol >= v0_15_0 && protocol <= v0_15_10;
     }
 }

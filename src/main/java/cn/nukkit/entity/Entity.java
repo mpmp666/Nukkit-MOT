@@ -4,6 +4,7 @@ import cn.nukkit.AdventureSettings;
 import cn.nukkit.AdventureSettings.Type;
 import cn.nukkit.Player;
 import cn.nukkit.Server;
+import cn.nukkit.network.protocol.ProtocolInfo;
 import cn.nukkit.block.Block;
 import cn.nukkit.block.BlockID;
 import cn.nukkit.block.BlockWater;
@@ -2671,7 +2672,22 @@ public abstract class Entity extends Location implements Metadatable {
                 fallDistance = event.getFallDistance();
 
                 if (!this.noFallDamage) {
-                    float damage = (float) Math.floor(fallDistance - 3 - (this.hasEffect(Effect.JUMP) ? this.getEffect(Effect.JUMP).getAmplifier() + 1 : 0));
+                    // Round 11 layer 2 (protocol 70 / 0.14.3 only): the
+                    // 0.14.3 client settles fall damage in
+                    // Mob::causeFallDamage as ceil(fd - 3 - amp)
+                    // (disassembly-verified), while the historical server
+                    // formula floors, so the client counts one extra point
+                    // whenever fd - 3 is not an integer. Align the rounding
+                    // for 0.14.3 players only: ceil is verified on that
+                    // client alone, so protocols 45/46/60 keep the floor
+                    // and modern players are untouched. The rounding is
+                    // applied at this single computation point, before the
+                    // cobweb/slime zeroing and hay/bed reductions below, so
+                    // the exemption order is unchanged (updateFallState's
+                    // water check likewise still runs before fall()).
+                    double fallBase = fallDistance - 3 - (this.hasEffect(Effect.JUMP) ? this.getEffect(Effect.JUMP).getAmplifier() + 1 : 0);
+                    float damage = (float) ((this instanceof Player fallPlayer && fallPlayer.protocol == ProtocolInfo.v0_14_3)
+                            ? Math.ceil(fallBase) : Math.floor(fallBase));
 
                     if (block == BlockID.COBWEB || block == BlockID.SWEET_BERRY_BUSH) {
                         damage = 0;

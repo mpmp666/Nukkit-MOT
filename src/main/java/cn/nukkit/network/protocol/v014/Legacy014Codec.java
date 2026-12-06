@@ -4,6 +4,8 @@ import cn.nukkit.item.Item;
 import cn.nukkit.utils.BinaryStream;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import java.util.Map;
 
 /**
  * Shared primitive codecs of the MCPE 0.14.x wire format. Unlike the modern
@@ -71,5 +73,37 @@ public final class Legacy014Codec {
             item.setCompoundTag(nbt);
         }
         return item;
+    }
+
+    /**
+     * Attribute names as the pre-0.16 clients know them (round 13). The
+     * legacy clients resolve UpdateAttributesPacket entries by name against
+     * their own attribute table and silently drop entries whose name is
+     * not in it; the {@code minecraft:} namespace only arrived with 0.16,
+     * so MOT's registry names never match. The eleven names below are the
+     * complete attribute set of that generation, verified entry by entry
+     * against the string tables of the genuine 0.14.x and 0.15.10 client
+     * binaries and against the Genisys attribute table that served them in
+     * production. Both legacy families share the table (0.15 kept the same
+     * name generation). Names outside the table pass through unchanged:
+     * the client ignores unknown names, so passthrough adds no risk.
+     */
+    private static final Map<String, String> LEGACY_ATTRIBUTE_NAMES = Map.ofEntries(
+            Map.entry("minecraft:health", "generic.health"),
+            Map.entry("minecraft:player.hunger", "player.hunger"),
+            Map.entry("minecraft:player.saturation", "player.saturation"),
+            Map.entry("minecraft:player.exhaustion", "player.exhaustion"),
+            Map.entry("minecraft:movement", "generic.movementSpeed"),
+            Map.entry("minecraft:knockback_resistance", "generic.knockbackResistance"),
+            Map.entry("minecraft:absorption", "generic.absorption"),
+            Map.entry("minecraft:follow_range", "generic.followRange"),
+            Map.entry("minecraft:attack_damage", "generic.attackDamage"),
+            Map.entry("minecraft:player.level", "player.level"),
+            Map.entry("minecraft:player.experience", "player.experience")
+    );
+
+    /** The attribute name a legacy (0.14.x / 0.15.x) client knows, or the name itself when unmapped. */
+    public static String toLegacyAttributeName(String name) {
+        return name == null ? null : LEGACY_ATTRIBUTE_NAMES.getOrDefault(name, name);
     }
 }

@@ -12,6 +12,7 @@ import cn.nukkit.network.protocol.InventoryContentPacket;
 import cn.nukkit.network.protocol.InventorySlotPacket;
 import cn.nukkit.network.protocol.LevelSoundEventPacket;
 import cn.nukkit.network.protocol.MobEquipmentPacket;
+import cn.nukkit.network.protocol.ProtocolInfo;
 import cn.nukkit.network.protocol.types.ContainerIds;
 import cn.nukkit.network.protocol.types.inventory.ContainerSlotType;
 import cn.nukkit.network.protocol.types.inventory.FullContainerName;
@@ -54,6 +55,12 @@ public class PlayerOffhandInventory extends BaseInventory {
 
         for (Player player : players) {
             if (player == this.getHolder()) {
+                // Fix D (D1): legacy014/015 clients have no offhand window; the
+                // session layer drops this packet for them anyway, so skip
+                // assembling and sending it to a legacy holder.
+                if (ProtocolInfo.isLegacy014(player.protocol)) {
+                    continue;
+                }
                 InventoryContentPacket pk2 = new InventoryContentPacket();
                 pk2.inventoryId = ContainerIds.OFFHAND;
                 pk2.slots = new Item[]{item};
@@ -72,6 +79,11 @@ public class PlayerOffhandInventory extends BaseInventory {
 
         for (Player player : players) {
             if (player == this.getHolder()) {
+                // Fix D (D5): same legacy gate as sendContents (D1) — a legacy
+                // holder's InventorySlotPacket has no 0.14/0.15 wire format.
+                if (ProtocolInfo.isLegacy014(player.protocol)) {
+                    continue;
+                }
                 InventorySlotPacket pk2 = new InventorySlotPacket();
                 pk2.inventoryId = ContainerIds.OFFHAND;
                 pk2.item = item;
@@ -97,10 +109,15 @@ public class PlayerOffhandInventory extends BaseInventory {
         }
         Player player = (Player) holder;
         player.dataPacket(this.createMobEquipmentPacket(Item.AIR_ITEM));
-        InventoryContentPacket pk = new InventoryContentPacket();
-        pk.inventoryId = ContainerIds.OFFHAND;
-        pk.slots = new Item[]{Item.AIR_ITEM};
-        player.dataPacket(pk);
+        // Fix D (D4): legacy clients have no totem/offhand-window mechanics,
+        // and the session layer drops this packet for them anyway; only the
+        // MobEquipmentPacket above (in the legacy pool) still goes out.
+        if (!ProtocolInfo.isLegacy014(player.protocol)) {
+            InventoryContentPacket pk = new InventoryContentPacket();
+            pk.inventoryId = ContainerIds.OFFHAND;
+            pk.slots = new Item[]{Item.AIR_ITEM};
+            player.dataPacket(pk);
+        }
     }
 
     private MobEquipmentPacket createMobEquipmentPacket(Item item) {

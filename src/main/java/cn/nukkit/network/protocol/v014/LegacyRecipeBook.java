@@ -25,10 +25,20 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * The recipe book sent to legacy clients in a CraftingDataPacket.
  *
- * <p><b>Data source (ground truth):</b> {@code /recipes014.json} bundled in
- * the jar — a verbatim copy of MPMPESCore's (PocketMine-MP lineage)
+ * <p><b>Data source (ground truth):</b> one PM-format data file per
+ * profile, bundled in the jar. The 0.14 book is {@code /recipes014.json}
+ * — a verbatim copy of MPMPESCore's (PocketMine-MP lineage)
  * {@code src/pocketmine/resources/recipes.json}, the recipe data PM serves
- * to protocol-70 clients. PM's own loader rules are replicated exactly:
+ * to protocol-70 clients. The 0.15 book is {@code /recipes015.json}: the
+ * same 338 PM entries plus the four recipes 0.15 added, in the same PM
+ * JSON shape — piston and sticky piston, observer, and lead (x2), taken
+ * from the Nukkit-Retro recipe table (the lineage this port's id tables
+ * come from) and cross-checked against the genuine 0.15.10 client, whose
+ * binary carries the PistonBlock / ObserverBlock / HorseArmorItem /
+ * LeadItem / NameTagItem registrations. Horse armor and name tags have
+ * no recipe in 0.15 (loot-only, then and now), and the leather horse
+ * armor recipe found in modern tables postdates 0.15 by years, so none
+ * is included. PM's own loader rules are replicated exactly:
  * shaped (type 1) and shapeless (type 0) entries register only when they
  * have exactly one result item; furnace (type 2) and furnace-data
  * (type 3) entries register as-is; any other type (the file's lone type-5
@@ -74,6 +84,7 @@ public final class LegacyRecipeBook {
 
     private static final Map<String, byte[]> CACHE = new ConcurrentHashMap<>();
     private static final Map<UUID, CraftingRecipe> BY_UUID = new ConcurrentHashMap<>();
+    private static final Map<String, List<CraftingRecipe>> RECIPES = new ConcurrentHashMap<>();
 
     private LegacyRecipeBook() {
     }
@@ -87,6 +98,17 @@ public final class LegacyRecipeBook {
     public static CraftingRecipe findRecipe(LegacyVersionProfile profile, UUID id) {
         payloadFor(profile); // ensure built
         return BY_UUID.get(id);
+    }
+
+    /**
+     * The book's shaped/shapeless recipes in data order (furnace entries
+     * excluded: they are not crafting-grid recipes). Used by the legacy
+     * crafting fallback that matches a request by result + ingredients
+     * when its UUID is not in the registry.
+     */
+    public static List<CraftingRecipe> recipes(LegacyVersionProfile profile) {
+        payloadFor(profile); // ensure built
+        return RECIPES.getOrDefault(profile.key(), List.of());
     }
 
     private static Item itemOf(JsonObject o) {
@@ -111,20 +133,22 @@ public final class LegacyRecipeBook {
     }
 
     private static byte[] build(LegacyVersionProfile profile) {
+        String resource = "0.15".equals(profile.key()) ? "/recipes015.json" : "/recipes014.json";
         JsonArray root;
-        try (InputStream in = LegacyRecipeBook.class.getResourceAsStream("/recipes014.json")) {
+        try (InputStream in = LegacyRecipeBook.class.getResourceAsStream(resource)) {
             if (in == null) {
-                Server.getInstance().getLogger().error("[legacy014] recipes014.json resource missing; legacy clients get an empty recipe book");
+                Server.getInstance().getLogger().error("[legacy014] " + resource + " resource missing; legacy clients get an empty recipe book");
                 return new BinaryStream() {{ putInt(0); putByte((byte) 1); }}.getBuffer();
             }
             root = JsonParser.parseReader(new InputStreamReader(in, StandardCharsets.UTF_8)).getAsJsonArray();
         } catch (Exception e) {
-            Server.getInstance().getLogger().error("[legacy014] failed to load recipes014.json", e);
+            Server.getInstance().getLogger().error("[legacy014] failed to load " + resource, e);
             return new BinaryStream() {{ putInt(0); putByte((byte) 1); }}.getBuffer();
         }
 
         List<byte[]> entries = new ArrayList<>();
         List<Integer> entryTypes = new ArrayList<>();
+        List<CraftingRecipe> bookRecipes = new ArrayList<>();
         int jsonTotal = root.size();
         int droppedUnknownItem = 0;
         int skippedLoaderRule = 0;
@@ -181,21 +205,37 @@ public final class LegacyRecipeBook {
                         }
                         shape[y] = row.toString();
                     }
-                    ShapedRecipe recipe = new ShapedRecipe(result, shape, charMap, new ArrayList<>());
+                    // Pad the pattern to a square before registering: the
+                    // shaped writer below walks the grid in PM's crossed
+                    // loop order, which silently drops cells of non-square
+                    // recipes (a 1x2 stick recipe went on the wire as
+                    // [planks, AIR], so clients only ever saw one plank).
+                    // PM registers its recipes pre-padded for the same
+                    // reason. Padding changes neither the ingredient
+                    // multiset nor requiresCraftingTable() (a dimension
+                    // of 3 already implies the table).
+                    int side = Math.max(width, height);
+                    String[] paddedShape = new String[side];
+                    for (int y = 0; y < side; y++) {
+                        String row = y < height ? shape[y] : "";
+                        paddedShape[y] = row + " ".repeat(side - row.length());
+                    }
+                    ShapedRecipe recipe = new ShapedRecipe(result, paddedShape, charMap, new ArrayList<>());
                     UUID id = uuidFor("shaped|" + result.getId() + ":" + result.getDamage() + ":" + result.getCount()
                             + "|" + width + "x" + height + "|" + signatureOf(ingredients));
                     recipe.setId(id);
                     BY_UUID.put(id, recipe);
+                    bookRecipes.add(recipe);
 
-                    body.putInt(width);
-                    body.putInt(height);
+                    body.putInt(recipe.getWidth());
+                    body.putInt(recipe.getHeight());
                     // PocketMine-MP's exact loop order (its writer iterates
-                    // the first bound over the width); out-of-range = air.
-                    for (int z = 0; z < width; ++z) {
-                        for (int x = 0; x < height; ++x) {
-                            Item item = (x < width && z < height)
-                                    ? recipe.getIngredient(x, z) : Item.get(Item.AIR);
-                            Legacy014Codec.putSlot(body, item);
+                    // the first bound over the width). The recipe is
+                    // square-padded, so every pattern cell is in range and
+                    // padding cells read back as air.
+                    for (int z = 0; z < recipe.getWidth(); ++z) {
+                        for (int x = 0; x < recipe.getHeight(); ++x) {
+                            Legacy014Codec.putSlot(body, recipe.getIngredient(x, z));
                         }
                     }
                     body.putInt(1);
@@ -210,6 +250,7 @@ public final class LegacyRecipeBook {
                             + "|" + signatureOf(ingredients));
                     recipe.setId(id);
                     BY_UUID.put(id, recipe);
+                    bookRecipes.add(recipe);
 
                     body.putInt(ingredients.size());
                     for (Item item : ingredients) {
@@ -257,6 +298,8 @@ public final class LegacyRecipeBook {
                 skippedLoaderRule++; // PM loader's default branch (type 5 stub)
             }
         }
+
+        RECIPES.put(profile.key(), List.copyOf(bookRecipes));
 
         BinaryStream payload = new BinaryStream();
         payload.putInt(entries.size());

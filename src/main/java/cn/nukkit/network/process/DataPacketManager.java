@@ -8,6 +8,7 @@ import cn.nukkit.network.process.processor.ServerboundDataStoreProcessor;
 import cn.nukkit.network.process.processor.common.*;
 import cn.nukkit.network.process.processor.netease.PyRpcProcessor;
 import cn.nukkit.network.process.processor.netease.SyncSkinProcessor;
+import cn.nukkit.network.process.processor.v015.EntityEventProcessor_v015;
 import cn.nukkit.network.process.processor.v113.*;
 import cn.nukkit.network.process.processor.v137.CommandRequestProcessor_v137;
 import cn.nukkit.network.process.processor.v282.SetLocalPlayerAsInitializedProcessor_v282;
@@ -249,6 +250,7 @@ public final class DataPacketManager {
                 ClientCacheStatusProcessor.INSTANCE,
                 ClientToServerHandshakeProcessor.INSTANCE,
                 EmotePacketProcessor.INSTANCE,
+                EntityEventProcessor.INSTANCE,
                 ItemFrameDropItemProcessor.INSTANCE,
                 InventoryTransactionProcessor.INSTANCE,
                 LevelSoundEventProcessor.INSTANCE,
@@ -292,6 +294,15 @@ public final class DataPacketManager {
                 CraftingEventProcessor_v113.INSTANCE,
                 ContainerSetSlotProcessor_v113.INSTANCE,
                 RemoveBlockProcessor_v113.INSTANCE
+        );
+
+        // MCPE 0.15 family (81-84): the eat-completion settlement the
+        // round-13 processor gives 0.14 sessions, gated to 0.15 in its
+        // own bucket so the descending-threshold walk resolves it ahead
+        // of the base bucket for these protocols only.
+        registerProcessor(
+                ProtocolInfo.v0_15_0,
+                EntityEventProcessor_v015.INSTANCE
         );
 
         registerProcessor(

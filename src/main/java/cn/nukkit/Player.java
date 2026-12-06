@@ -302,6 +302,57 @@ public class Player extends EntityHuman implements CommandSender, InventoryHolde
      */
     public int protocol = Integer.MAX_VALUE;
     /**
+     * Round 9 (legacy014 only): sequence counter for the dead-player
+     * RespawnPacket watchdog. Bumped both when a watchdog is armed (on
+     * death) and when it is cancelled (respawn request / disconnect), so
+     * a stale scheduled task can tell it no longer applies.
+     */
+    private int legacy014RespawnWatchdogSeq;
+    /**
+     * Round 10 (legacy014 only): one-shot latch for the critical-health
+     * settlement divergence guard in {@link #attack}. Set when the
+     * precautionary RespawnPacket has been sent for a critical-band hit;
+     * cleared when health rises back above the band (setHealth), on
+     * death (kill()), and when a respawn request is accepted as a
+     * reconciliation while this latch is set (handleRespawnRequest).
+     * While set, it both suppresses duplicate precautionary packets and
+     * authorizes that reconciliation.
+     */
+    private boolean legacy014CritBandArmed;
+    /**
+     * Round 11 layer 3 (legacy014 only): suspected local-death latch
+     * rescue. A 0.14 client that has killed itself locally while the
+     * server judges it alive sends no further application-layer packets
+     * at all, so the latch can only be inferred behaviorally: high-rate
+     * inbound movement, then total inbound silence, and no death record
+     * this session. While the rescue state is active a RespawnPacket
+     * (a spawn-point declaration; harmless to a living client) is
+     * resent every 40 ticks, up to 15 times, to arm the latched respawn
+     * button; handleRespawnRequest accepts a request produced that way
+     * as a latch reconciliation. Any resumed inbound traffic ends the
+     * rescue (see noteLegacy014InboundActivity).
+     */
+    private boolean legacy014RescueActive;
+    private int legacy014RescuePacketsSent;
+    private int legacy014RescueNextSendTick;
+    /** Server tick of the last inbound application-layer packet. */
+    private int legacy014LastInboundTick = -1;
+    /** Movement-rate bookkeeping (one-second buckets) for the trigger. */
+    private int legacy014MoveBucketSecond = -1;
+    private int legacy014MoveBucketCount;
+    private int legacy014MovePrevBucketCount;
+    /** Last tick until which recent movement counts as high activity. */
+    private int legacy014HighActivityUntilTick = -1;
+    /** Set in kill(): layer 3 never arms for a session that has died. */
+    private boolean legacy014DiedThisSession;
+    /**
+     * Round 11 layer 4 (legacy014 only): server tick at which the next
+     * periodic health-attribute resync is due; -1 = not yet armed (the
+     * first onUpdate arms it one interval out). Session-local, never
+     * persisted.
+     */
+    private int legacy014NextHealthAttrSyncTick = -1;
+    /**
      * Client game version
      */
     @Getter
@@ -2568,7 +2619,10 @@ public class Player extends EntityHuman implements CommandSender, InventoryHolde
             this.setDataFlag(DATA_FLAGS, DATA_FLAG_SILENT, true, false);
             this.setDataFlag(DATA_FLAGS, DATA_FLAG_HAS_COLLISION, false);
 
-            if (this.protocol < ProtocolInfo.v1_16_0) {
+            // Fix D (D2): the SPECIAL_CREATIVE content packet serves 1.2-1.16
+            // clients only; legacy014/015 has no wire format for it (their
+            // creative list arrives via sendCreativeContents' v113 channel).
+            if (this.protocol < ProtocolInfo.v1_16_0 && !ProtocolInfo.isLegacy014(this.protocol)) {
                 InventoryContentPacket inventoryContentPacket = new InventoryContentPacket();
                 inventoryContentPacket.inventoryId = InventoryContentPacket.SPECIAL_CREATIVE;
                 this.dataPacket(inventoryContentPacket);
@@ -2578,7 +2632,10 @@ public class Player extends EntityHuman implements CommandSender, InventoryHolde
             this.setDataFlag(DATA_FLAGS, DATA_FLAG_SILENT, false, false);
             this.setDataFlag(DATA_FLAGS, DATA_FLAG_HAS_COLLISION, true);
 
-            if (this.protocol < ProtocolInfo.v1_16_0) {
+            // Fix D (D2): same legacy gate as the spectator branch above —
+            // assembling the full creative list for a legacy session is pure
+            // waste, the packet is dropped by the session layer regardless.
+            if (this.protocol < ProtocolInfo.v1_16_0 && !ProtocolInfo.isLegacy014(this.protocol)) {
                 InventoryContentPacket inventoryContentPacket = new InventoryContentPacket();
                 inventoryContentPacket.inventoryId = InventoryContentPacket.SPECIAL_CREATIVE;
                 inventoryContentPacket.slots = Item.getCreativeItems(this.gameVersion).toArray(Item.EMPTY_ARRAY);
@@ -3488,7 +3545,7 @@ public class Player extends EntityHuman implements CommandSender, InventoryHolde
     public void sendAttributes() {
         UpdateAttributesPacket pk = new UpdateAttributesPacket();
         pk.entityId = this.getId();
-        pk.entries = new Attribute[]{
+        Attribute[] entries = new Attribute[]{
                 Attribute.getAttribute(Attribute.MAX_HEALTH).setMaxValue(this.getMaxHealth()).setValue(health > 0 ? (health < getMaxHealth() ? health : getMaxHealth()) : 0),
                 Attribute.getAttribute(Attribute.MAX_HUNGER).setValue(this.foodData.getLevel()).setDefaultValue(this.foodData.getMaxLevel()),
                 Attribute.getAttribute(Attribute.MOVEMENT_SPEED).setValue(this.speedToSend).setDefaultValue(this.getMovementSpeed()),
@@ -3496,6 +3553,21 @@ public class Player extends EntityHuman implements CommandSender, InventoryHolde
                 Attribute.getAttribute(Attribute.EXPERIENCE_LEVEL).setValue(this.expLevel),
                 Attribute.getAttribute(Attribute.EXPERIENCE).setValue(((float) this.exp) / calculateRequireExperience(this.expLevel))
         };
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            // Round 13 annex 13-S: the stock entry list omits saturation
+            // entirely, so a legacy client keeps its built-in default
+            // (5.0) forever and its local food mechanics desync from the
+            // server (round-13 acceptance, item 1'). PocketMine-MP sends
+            // saturation as part of the player attribute set; append it
+            // for legacy sessions only, so the modern entry list stays
+            // byte-identical. The value is the player's real saturation;
+            // PlayerFood keeps it within [0, food level], and the min()
+            // below re-asserts that bound for the wire.
+            entries = java.util.Arrays.copyOf(entries, entries.length + 1);
+            entries[entries.length - 1] = Attribute.getAttribute(Attribute.SATURATION)
+                    .setValue(Math.min(this.foodData.getFoodSaturationLevel(), this.foodData.getLevel()));
+        }
+        pk.entries = entries;
         this.dataPacket(pk);
     }
 
@@ -3595,6 +3667,13 @@ public class Player extends EntityHuman implements CommandSender, InventoryHolde
             this.despawnFromAll(); // HACK: fix "dead" players
             //}
             return true;
+        }
+
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            // Round 11 layer 3: suspected local-death latch rescue.
+            this.tickLegacy014LatchRescue(currentTick);
+            // Round 11 layer 4: periodic health-attribute resync.
+            this.tickLegacy014HealthAttributeResync(currentTick);
         }
 
         if (this.spawned) {
@@ -4700,6 +4779,12 @@ public class Player extends EntityHuman implements CommandSender, InventoryHolde
             return;
         }
 
+        if (ProtocolInfo.isLegacy014(this.protocol)) {
+            // Round 11 layer 3: inbound-activity bookkeeping for the
+            // suspected-latch detector (see tickLegacy014LatchRescue).
+            this.noteLegacy014InboundActivity(packet);
+        }
+
         if (packet.protocol == Integer.MAX_VALUE) {
             packet.protocol = this.protocol;
             packet.gameVersion = this.gameVersion;
@@ -4928,6 +5013,30 @@ public class Player extends EntityHuman implements CommandSender, InventoryHolde
                     this.setRotation(movePlayerPacket.yaw, movePlayerPacket.pitch, movePlayerPacket.headYaw);
                     this.newPosition = newPos;
                     this.forceMovement = null;
+
+                    // Round 15 (PM mirror): a legacy rider's accepted MovePlayer
+                    // claim is the only position feed a boat ever receives from a
+                    // pre-1.0 client (it rows by moving itself inside the boat;
+                    // neither the paddle physics nor the MoveEntityAbsolute entry
+                    // accepts its protocol). Shadow-copy the accepted claim to the
+                    // boat so the server-side boat tracks the ride; without this
+                    // the boat stays frozen at the boarding point and dismounting
+                    // settles the rider back there. The copy is derived from the
+                    // accepted claim in feet space (boat origin = rider feet minus
+                    // the boat's own rider seat height), so the passenger pin
+                    // (boat + seat) reproduces the claim exactly instead of
+                    // fighting it. Additional action after acceptance only: it
+                    // never changes whether the claim itself was accepted, and a
+                    // same-grade distance sanity against the boat's current
+                    // position keeps a forged claim from teleporting the boat.
+                    if (ProtocolInfo.isLegacy014(this.protocol)
+                            && this.riding instanceof EntityBoat boat
+                            && boat.isControlling(this)) {
+                        Vector3 boatTarget = new Vector3(newPos.x, newPos.y - boat.getMountedOffset(this).getY(), newPos.z);
+                        if (boatTarget.distanceSquared(boat) <= legacyMoveDistanceLimitSquared) {
+                            boat.setPositionAndRotation(boatTarget, movePlayerPacket.yaw, 0);
+                        }
+                    }
                 }
                 break;
             case ProtocolInfo.PLAYER_AUTH_INPUT_PACKET:
@@ -7706,6 +7815,7 @@ public class Player extends EntityHuman implements CommandSender, InventoryHolde
     }
 
     public void close(TextContainer message, String reason, boolean notify, DisconnectFailReason failReason) {
+        this.cancelLegacy014RespawnWatchdog();
         if (pendingLoginVerification != null) {
             pendingLoginVerification.cancel();
             pendingLoginVerification = null;
@@ -7930,6 +8040,16 @@ public class Player extends EntityHuman implements CommandSender, InventoryHolde
         if (!this.spawned) {
             return;
         }
+
+        // Round 10: a real death supersedes the critical-band guard.
+        this.legacy014CritBandArmed = false;
+
+        // Round 11 layer 3: a session with a death record is outside
+        // the suspected-latch rescue's scope, and a real death
+        // supersedes any rescue in flight (the round-9 watchdog owns
+        // genuine deaths).
+        this.legacy014DiedThisSession = true;
+        this.legacy014RescueActive = false;
 
         boolean showMessages = this.level.getGameRules().getBoolean(GameRule.SHOW_DEATH_MESSAGES);
         String message = "";
@@ -8158,7 +8278,26 @@ public class Player extends EntityHuman implements CommandSender, InventoryHolde
             pk.y = (float) pos.y;
             pk.z = (float) pos.z;
             pk.respawnState = RespawnPacket.STATE_SEARCHING_FOR_SPAWN;
+            if (ProtocolInfo.isLegacy014(this.protocol)) {
+                // Round 9, PocketMine-MP parity: a 0.14 client's respawn
+                // button is armed by its local death state machine, which
+                // needs the health-to-zero sync immediately ahead of the
+                // RespawnPacket. That order is not guaranteed at the tail
+                // of the death sequence (the damage flow's setHealth(0)
+                // can ride an earlier batch, and kill() itself assigns
+                // the health field directly), so re-assert it here, as
+                // the last health value the client sees before the
+                // RespawnPacket. The packet itself is exempt from
+                // batching in the legacy session, which flushes this
+                // SetHealthPacket out in the batch ahead of it.
+                SetHealthPacket healthZeroPk = new SetHealthPacket();
+                healthZeroPk.health = 0;
+                this.dataPacket(healthZeroPk);
+            }
             this.dataPacket(pk);
+            if (ProtocolInfo.isLegacy014(this.protocol)) {
+                this.armLegacy014RespawnWatchdog();
+            }
 
             if (level.getGameRules().getBoolean(GameRule.DO_IMMEDIATE_RESPAWN)) {
                 SetHealthPacket healthPk = new SetHealthPacket();
@@ -8168,9 +8307,211 @@ public class Player extends EntityHuman implements CommandSender, InventoryHolde
         }
     }
 
+    /**
+     * Round 9 (legacy014 only): arms the one-shot RespawnPacket watchdog
+     * for the death that just happened. A 0.14 client whose respawn
+     * button never armed shows the death screen but sends nothing back;
+     * if no respawn request has arrived ~2 seconds after death, the
+     * RespawnPacket is resent exactly once. A respawn request or a
+     * disconnect cancels the watchdog via the sequence counter.
+     */
+    private void armLegacy014RespawnWatchdog() {
+        final int seq = ++this.legacy014RespawnWatchdogSeq;
+        this.server.getScheduler().scheduleDelayedTask(InternalPlugin.INSTANCE, () -> {
+            if (this.legacy014RespawnWatchdogSeq != seq || !this.connected || !this.spawned || this.isAlive()) {
+                return;
+            }
+            RespawnPacket pk = new RespawnPacket();
+            Position pos = this.getSpawn();
+            pk.x = (float) pos.x;
+            pk.y = (float) pos.y;
+            pk.z = (float) pos.z;
+            pk.respawnState = RespawnPacket.STATE_SEARCHING_FOR_SPAWN;
+            this.dataPacket(pk);
+            log.info("[legacy014] {} sent no respawn request within 2s of dying; resent RespawnPacket once", this.getName());
+        }, 40);
+    }
+
+    /**
+     * Round 9 (legacy014 only): invalidates any pending respawn
+     * watchdog (respawn requested, or the player is going away).
+     */
+    private void cancelLegacy014RespawnWatchdog() {
+        this.legacy014RespawnWatchdogSeq++;
+    }
+
+    /**
+     * Round 11 layer 3 (legacy014 only): records an inbound
+     * application-layer packet for the suspected-latch detector. Tracks
+     * the last-activity tick and the inbound movement rate (one-second
+     * buckets; five or more movement packets across the last two buckets
+     * counts as high activity and is remembered for 10 seconds). While
+     * the rescue state is active, any resumed traffic ends it — except a
+     * respawn request, which handleRespawnRequest consumes itself (it
+     * is the rescue's success path, not a cancellation).
+     */
+    private void noteLegacy014InboundActivity(DataPacket packet) {
+        int tick = this.server.getTick();
+        this.legacy014LastInboundTick = tick;
+        if (packet instanceof MovePlayerPacket) {
+            int second = tick / 20;
+            if (second != this.legacy014MoveBucketSecond) {
+                this.legacy014MovePrevBucketCount = (second == this.legacy014MoveBucketSecond + 1) ? this.legacy014MoveBucketCount : 0;
+                this.legacy014MoveBucketSecond = second;
+                this.legacy014MoveBucketCount = 0;
+            }
+            if (++this.legacy014MoveBucketCount + this.legacy014MovePrevBucketCount >= 5) {
+                this.legacy014HighActivityUntilTick = tick + 200;
+            }
+        }
+        if (this.legacy014RescueActive && !isRespawnRequestPacket(packet)) {
+            this.legacy014RescueActive = false;
+            log.info("[legacy014] {} rescue cancelled: inbound activity resumed", this.getName());
+        }
+    }
+
+    /**
+     * Round 11 layer 3: the two wire forms of a 0.14 respawn request —
+     * a RespawnPacket sent back to the server, or a PlayerActionPacket
+     * with ACTION_RESPAWN. Both end in handleRespawnRequest, which
+     * consumes the rescue state itself.
+     */
+    private static boolean isRespawnRequestPacket(DataPacket packet) {
+        if (packet instanceof RespawnPacket) {
+            return true;
+        }
+        return packet instanceof PlayerActionPacket actionPacket
+                && actionPacket.action == PlayerActionPacket.ACTION_RESPAWN;
+    }
+
+    /**
+     * Round 11 layer 3 (legacy014 only): suspected local-death latch
+     * detection and RespawnPacket rescue, ticked from onUpdate. The
+     * trigger requires all of: spawned and server-judged alive, no death
+     * record this session, high-rate inbound movement within the last
+     * 10 seconds, then at least 3 seconds of total inbound silence. In
+     * the rescue state one RespawnPacket (getSpawn() coordinates,
+     * STATE_SEARCHING_FOR_SPAWN, sent through the legacy session's
+     * bare-frame path like rounds 9/10) goes out every 40 ticks, at
+     * most 15 times; a living client only sees a spawn-point update.
+     */
+    private void tickLegacy014LatchRescue(int currentTick) {
+        if (this.legacy014RescueActive) {
+            if (!this.connected || !this.spawned || !this.isAlive() || this.legacy014DiedThisSession) {
+                this.legacy014RescueActive = false;
+                return;
+            }
+            if (currentTick >= this.legacy014RescueNextSendTick) {
+                if (this.legacy014RescuePacketsSent >= 15) {
+                    this.legacy014RescueActive = false;
+                    log.info("[legacy014] {} rescue exhausted (15 packets, no response); session left to time out", this.getName());
+                    return;
+                }
+                RespawnPacket pk = new RespawnPacket();
+                Position pos = this.getSpawn();
+                pk.x = (float) pos.x;
+                pk.y = (float) pos.y;
+                pk.z = (float) pos.z;
+                pk.respawnState = RespawnPacket.STATE_SEARCHING_FOR_SPAWN;
+                this.dataPacket(pk);
+                this.legacy014RescuePacketsSent++;
+                this.legacy014RescueNextSendTick = currentTick + 40;
+            }
+            return;
+        }
+
+        if (!this.connected || !this.spawned || !this.isAlive() || this.legacy014DiedThisSession) {
+            return;
+        }
+        if (this.legacy014LastInboundTick < 0 || currentTick > this.legacy014HighActivityUntilTick) {
+            return;
+        }
+        int silentTicks = currentTick - this.legacy014LastInboundTick;
+        if (silentTicks < 60) {
+            return;
+        }
+        this.legacy014RescueActive = true;
+        this.legacy014RescuePacketsSent = 0;
+        this.legacy014RescueNextSendTick = currentTick;
+        log.info("[legacy014] {} suspected local-death latch (inbound silent {}s after activity, no death record); starting RespawnPacket rescue", this.getName(), silentTicks / 20);
+    }
+
+    /**
+     * Round 11 layer 4 (legacy014 only): periodic health-attribute
+     * resync, ticked from onUpdate next to the layer 3 rescue. A legacy
+     * client's local health can drift below the server's through purely
+     * local settlements the server never sees (the standing offset of
+     * the round 11 diagnosis), and because MOT sends attributes on
+     * change only, nothing ever corrects it. The UpdateAttributes
+     * channel is the one server-to-client channel a living 0.14 client
+     * adopts as its local health field (lab-proven, see
+     * fix11lab/attr-channel-result.md; SetHealthPacket does not
+     * overwrite a living client's health), so every 100 ticks (5 s, the
+     * lab-verified cadence) the server's true health is resent as a
+     * single health attribute entry, built exactly as in setHealth();
+     * the legacy encode branch renders the entry under its pre-0.16
+     * name via the round 13 name table. This only washes the standing
+     * offset of a LIVING player: it does not unlock a client that has
+     * already latched its death screen (that is layer 3's job), and
+     * being outbound-only it cannot disturb layer 3's inbound-silence
+     * detection.
+     */
+    private void tickLegacy014HealthAttributeResync(int currentTick) {
+        if (!this.connected || !this.spawned || !this.isAlive()) {
+            return;
+        }
+        if (this.legacy014NextHealthAttrSyncTick < 0) {
+            this.legacy014NextHealthAttrSyncTick = currentTick + 100;
+            return;
+        }
+        if (currentTick < this.legacy014NextHealthAttrSyncTick) {
+            return;
+        }
+        this.legacy014NextHealthAttrSyncTick = currentTick + 100;
+        UpdateAttributesPacket pk = new UpdateAttributesPacket();
+        pk.entries = new Attribute[]{Attribute.getAttribute(Attribute.MAX_HEALTH).setMaxValue(this.getAbsorption() % 2 != 0 ? this.getMaxHealth() + 1 : this.getMaxHealth()).setValue(this.health > 0 ? (this.health < this.getMaxHealth() ? this.health : this.getMaxHealth()) : 0)};
+        pk.entityId = this.id;
+        this.dataPacket(pk);
+    }
+
     protected boolean handleRespawnRequest() {
-        if (!this.spawned || this.isAlive() || !this.isOnline()) {
+        this.cancelLegacy014RespawnWatchdog();
+        if (!this.spawned || !this.isOnline()) {
             return false;
+        }
+
+        if (this.isAlive()) {
+            // Round 10 reconciliation: a legacy014 player the server
+            // judges alive can still be locally dead on its client
+            // (critical-health settlement divergence, see attack()). The
+            // precautionary RespawnPacket arms that client's respawn
+            // button, and the request it produces lands here. While the
+            // critical-band latch is set, accept the request and run the
+            // normal respawn() (teleport to spawn, full health) to bring
+            // both sides back into agreement; without the latch the
+            // request is rejected exactly as before. The latch can only
+            // be set by a real critical-band damage event and is consumed
+            // here, so a living player cannot turn this into a repeatable
+            // free teleport/heal.
+            // Round 11 layer 3: while the suspected-latch rescue state
+            // is active, a respawn request is the rescue's success path
+            // (the periodic RespawnPackets armed the latched button).
+            // The walking-accumulation fatal blow may produce no server
+            // damage event at all, so the round-10 latch is not set in
+            // exactly the sessions this rescue exists for; without this
+            // branch the armed request would be rejected by the
+            // isAlive() guard above. The abuse ceiling matches round
+            // 10's: reaching the rescue state requires the full silence
+            // trigger, and acceptance consumes the state.
+            if (ProtocolInfo.isLegacy014(this.protocol) && this.legacy014RescueActive) {
+                this.legacy014RescueActive = false;
+                log.info("[legacy014] {} respawn request accepted under rescue state (server judged alive; treated as latch reconciliation)", this.getName());
+            } else if (!this.legacy014CritBandArmed) {
+                return false;
+            } else {
+                this.legacy014CritBandArmed = false;
+                log.info("[legacy014] {} sent a respawn request while server-side alive with the critical-band guard armed; accepted as reconciliation respawn", this.getName());
+            }
         }
 
         this.respawn();
@@ -8263,6 +8604,14 @@ public class Player extends EntityHuman implements CommandSender, InventoryHolde
 
         super.setHealth(newHealth);
 
+        if (this.health > 2) {
+            // Round 10: leaving the critical band re-arms the settlement
+            // divergence guard in attack() (heals/regeneration that pull
+            // the player back above 2 hp must not let a stale latch
+            // swallow a later critical hit).
+            this.legacy014CritBandArmed = false;
+        }
+
         // HACK: solve the client-side absorption bug
         if (this.spawned) {
             UpdateAttributesPacket pk = new UpdateAttributesPacket();
@@ -8271,8 +8620,8 @@ public class Player extends EntityHuman implements CommandSender, InventoryHolde
             this.dataPacket(pk);
             if (ProtocolInfo.isLegacy014(this.protocol)) {
                 // PocketMine-MP parity: a 0.14 client's LocalPlayer health
-                // (and with it the death screen at 0) is driven by
-                // SetHealthPacket as well as by attributes.
+                // (and with it the death screen at 0) is driven by this
+                // SetHealthPacket, not attributes (round 13 name table).
                 SetHealthPacket shp = new SetHealthPacket();
                 shp.health = (int) this.health;
                 this.dataPacket(shp);
@@ -8449,6 +8798,46 @@ public class Player extends EntityHuman implements CommandSender, InventoryHolde
                 pk.eid = this.id;
                 pk.event = EntityEventPacket.HURT_ANIMATION;
                 this.dataPacket(pk);
+            }
+            if (ProtocolInfo.isLegacy014(this.protocol) && this.spawned && this.isAlive()
+                    && source.getFinalDamage() > 0
+                    && this.health >= 1 && this.health <= 2
+                    && !this.legacy014CritBandArmed) {
+                // Round 10 (legacy014 only): critical-health settlement
+                // divergence guard. At borderline damage the 0.14 client
+                // settles fall/other damage locally with a +/-1 difference
+                // from the server (see fix9-diagnosis.md): the server can
+                // judge the player alive at 1-2 hp while the client has
+                // already killed itself locally and frozen on the death
+                // screen. A locally dead client can only be released by a
+                // server RespawnPacket, and this server never sends one
+                // for a player it judges alive, so the pair deadlocks.
+                // The hook sits on the damage path (this method), not in
+                // setHealth, so heals, regeneration, login and
+                // command-driven health changes never trigger it; a
+                // totem self-save makes super.attack return false, so it
+                // never fires there either. super.attack() has already
+                // run Player.setHealth, so this RespawnPacket is sent
+                // after this hit's health sync; the legacy session also
+                // sends RespawnPacket bare, flushing the pending batch
+                // first. To a client that is genuinely alive this packet
+                // is only a respawn-point update (the join flow sends the
+                // same packet to living players); to a locally dead one
+                // it arms the respawn button, and handleRespawnRequest
+                // accepts the resulting request as a reconciliation while
+                // the latch below is set. The latch makes the guard
+                // one-shot per critical-band stay: it is cleared when
+                // health rises above the band, on death, and on a
+                // reconciliation respawn.
+                this.legacy014CritBandArmed = true;
+                RespawnPacket respawnPk = new RespawnPacket();
+                Position spawnPos = this.getSpawn();
+                respawnPk.x = (float) spawnPos.x;
+                respawnPk.y = (float) spawnPos.y;
+                respawnPk.z = (float) spawnPos.z;
+                respawnPk.respawnState = RespawnPacket.STATE_SEARCHING_FOR_SPAWN;
+                this.dataPacket(respawnPk);
+                log.info("[legacy014] {} survived damage at critical health {}; sent precautionary RespawnPacket (settlement divergence guard)", this.getName(), this.health);
             }
             return true;
         } else {

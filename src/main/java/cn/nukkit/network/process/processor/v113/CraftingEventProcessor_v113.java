@@ -13,6 +13,8 @@ import cn.nukkit.network.protocol.ContainerClosePacket;
 import cn.nukkit.network.protocol.CraftingEventPacket;
 import cn.nukkit.network.protocol.DataPacket;
 import cn.nukkit.network.protocol.ProtocolInfo;
+import cn.nukkit.network.protocol.v014.LegacyRecipeBook;
+import cn.nukkit.network.protocol.v014.LegacyVersionProfile;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.UUID;
@@ -90,6 +92,35 @@ public class CraftingEventProcessor_v113 extends DataPacketProcessor<CraftingEve
             return;
         }
 
+        // Legacy (0.14) clients: recipes that come from the legacy book are
+        // validated with vanilla/PM semantics (the client's input echoes
+        // recipe templates, including wildcard damage), not with the
+        // strict grid-snapshot matcher. A UUID miss falls back to a
+        // content match over the book before giving up.
+        LegacyVersionProfile profile = LegacyVersionProfile.forProtocol(player.protocol);
+        if (profile != null) {
+            boolean bookRecipe = recipe != null
+                    && LegacyRecipeBook.findRecipe(profile, pk.id) == recipe;
+            if (recipe == null) {
+                CraftingRecipe fallback = CraftingEvent_v113Adapter.matchLegacyByContent(profile, pk.input, pk.output);
+                if (fallback != null) {
+                    recipe = fallback;
+                    bookRecipe = true;
+                    int resultId = fallback.getResult() != null ? fallback.getResult().getId() : -1;
+                    player.getServer().getLogger().info("[legacy014] crafting fallback matched player="
+                            + player.getName() + " result=" + resultId + " uuid=" + pk.id);
+                }
+            }
+            if (bookRecipe) {
+                String legacyReason = CraftingEvent_v113Adapter.executeLegacy(player, recipe, pk.input, pk.output);
+                if (legacyReason != null) {
+                    logRejection(player, pk, legacyReason);
+                    player.getInventory().sendContents(player);
+                }
+                return;
+            }
+        }
+
         if (recipe == null) {
             logRejection(player, pk, "unknown_recipe");
             player.getInventory().sendContents(player);
@@ -107,6 +138,17 @@ public class CraftingEventProcessor_v113 extends DataPacketProcessor<CraftingEve
     }
 
     private static void logRejection(Player player, CraftingEventPacket pk, String reason) {
+        if (ProtocolInfo.isLegacy014(player.protocol)) {
+            // Legacy rejections are always logged at INFO with the reason
+            // and the requested result id: on real 0.14 clients a rejected
+            // craft is silent except for the item snapping back.
+            int resultId = pk.output != null && pk.output.length > 0 && pk.output[0] != null
+                    ? pk.output[0].getId() : -1;
+            player.getServer().getLogger().info("[legacy014] crafting rejected player=" + player.getName()
+                    + " reason=" + reason + " result=" + resultId
+                    + " uuid=" + pk.id + " protocol=" + player.protocol);
+            return;
+        }
         player.getServer().getLogger().debug("Invalid crafting event " + pk.id + " from player " + player.getName()
                 + " reason=" + reason + " protocol=" + player.protocol);
     }

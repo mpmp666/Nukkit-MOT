@@ -28,13 +28,22 @@ public class AddPaintingPacket extends DataPacket {
         this.reset();
         if (ProtocolInfo.isLegacy014(this.protocol)) {
             // MCPE 0.14.x: big-endian runtime id, int32 block coords,
-            // int32 direction, uint16-prefixed title.
+            // int32 direction, uint16-prefixed title. The title is
+            // resolved by name against the client's own motive table, so
+            // a modern (1.21-generation) motive goes out under its classic
+            // stand-in (round 13); the entity keeps its real motive.
             this.putLong(this.entityRuntimeId);
             this.putInt((int) this.x);
             this.putInt((int) this.y);
             this.putInt((int) this.z);
             this.putInt(this.direction);
-            cn.nukkit.network.protocol.v014.Legacy014Codec.putString(this, this.title);
+            String title = this.title;
+            cn.nukkit.network.protocol.v014.LegacyVersionProfile profile =
+                    cn.nukkit.network.protocol.v014.LegacyVersionProfile.forProtocol(this.protocol);
+            if (profile != null) {
+                title = profile.paintingMotiveFor(title);
+            }
+            cn.nukkit.network.protocol.v014.Legacy014Codec.putString(this, title);
             return;
         }
         this.putEntityUniqueId(this.entityUniqueId);

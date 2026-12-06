@@ -45,7 +45,16 @@ public abstract class BlockEntitySpawnable extends BlockEntity {
         pk.z = (int) this.z;
 
         try {
-            pk.namedTag = NBTIO.write(tag, ByteOrder.LITTLE_ENDIAN, true);
+            // The pre-1.0 legacy families (0.14.x and 0.15.x) parse tile
+            // NBT in the classic little-endian format: short-prefixed tag
+            // names and fixed-width ints. The network format (varint
+            // framing, zigzag ints) only arrived with the modern protocol
+            // generations; writing it to a legacy client desyncs the
+            // client's tile parser on the very first tag, leaving the
+            // tile half-initialised (round 16: opening a furnace then
+            // divides by its never-loaded burn durations). Modern
+            // protocols keep network=true, byte-identical to before.
+            pk.namedTag = NBTIO.write(tag, ByteOrder.LITTLE_ENDIAN, !ProtocolInfo.isLegacy014(protocol));
         } catch (IOException e) {
             throw new RuntimeException(e);
         }

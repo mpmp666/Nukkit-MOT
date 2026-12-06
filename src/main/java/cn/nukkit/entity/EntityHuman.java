@@ -415,7 +415,21 @@ public class EntityHuman extends EntityHumanType {
     public void despawnFrom(Player player) {
         boolean removeRetainedNpcEntry = !(this instanceof Player)
                 && this.hasSpawned.containsKey(player.getLoaderId());
-        if (ProtocolInfo.isLegacy014(player.protocol)) {
+        if (ProtocolInfo.isLegacy015(player.protocol)) {
+            // MCPE 0.15.x removed RemovePlayerPacket: a departing human is
+            // announced to 0.15 viewers with RemoveEntityPacket (big-endian
+            // eid only), the same packet non-human despawns use (Genisys
+            // bridge ground truth: its RemovePlayer case is rewritten to
+            // RemoveEntity for 0.15 clients). Sending the 0.14 form here
+            // would be dropped by the session's 0.15 sendable check and
+            // the player would never leave the viewer's world.
+            if (this.hasSpawned.containsKey(player.getLoaderId())) {
+                RemoveEntityPacket pk = new RemoveEntityPacket();
+                pk.eid = this.getId();
+                player.dataPacket(pk);
+                this.hasSpawned.remove(player.getLoaderId());
+            }
+        } else if (ProtocolInfo.isLegacy014(player.protocol)) {
             // MCPE 0.14.x (PocketMine-MP Human::despawnFrom ground truth): a
             // human entity leaves a legacy viewer's world via
             // RemovePlayerPacket (0x97: big-endian eid + UUID), never via

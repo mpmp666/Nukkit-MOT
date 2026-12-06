@@ -36,7 +36,11 @@ public class SetEntityMotionPacket extends DataPacket {
         if (ProtocolInfo.isLegacy014(this.protocol)) {
             // MCPE 0.14.x (PocketMine-MP ground truth): batched form —
             // int32 entry count, then per entry big-endian eid + motion floats.
-            this.putInt(1);
+            // MCPE 0.15.x drops the count int: the body is a bare run of
+            // 20-byte entries (Genisys bridge ground truth).
+            if (!ProtocolInfo.isLegacy015(this.protocol)) {
+                this.putInt(1);
+            }
             this.putLong(this.eid);
             this.putFloat(this.motionX);
             this.putFloat(this.motionY);

@@ -240,7 +240,18 @@ public class BlockEntitySign extends BlockEntitySpawnable {
         String[] lines = new String[4];
         Arrays.fill(lines, "");
         String[] splitLines;
-        if (player.protocol >= ProtocolInfo.v1_19_80) { //1.19.80 =+ 开始支持双面文本，这里读取正面文本
+        if (ProtocolInfo.isLegacy014(player.protocol)) {
+            // MCPE 0.14 clients write signs as four per-line keys
+            // (Text1-Text4); there is no flat Text key in what they send,
+            // so the generic branch below would read an empty string and
+            // silently swallow the text (round 13, audit item N2).
+            splitLines = new String[]{
+                    nbt.getString(String.format(TAG_TEXT_LINE, 1)),
+                    nbt.getString(String.format(TAG_TEXT_LINE, 2)),
+                    nbt.getString(String.format(TAG_TEXT_LINE, 3)),
+                    nbt.getString(String.format(TAG_TEXT_LINE, 4))
+            };
+        } else if (player.protocol >= ProtocolInfo.v1_19_80) { //1.19.80 =+ 开始支持双面文本，这里读取正面文本
             splitLines = nbt.getCompound(TAG_FRONT_TEXT).getString(TAG_TEXT_BLOB).split("\n", 4);
         } else {
             splitLines = nbt.getString(TAG_TEXT_BLOB).split("\n", 4);
@@ -287,7 +298,16 @@ public class BlockEntitySign extends BlockEntitySpawnable {
                 .putByte(TAG_WAXED, 0)
                 .putLong(TAG_LOCKED_FOR_EDITING_BY, getEditorEntityRuntimeId());
 
-        if (protocol >= ProtocolInfo.v1_19_80) {
+        if (ProtocolInfo.isLegacy014(protocol)) {
+            // MCPE 0.14 clients read signs as four per-line keys
+            // (Text1-Text4); the flat Text blob and the colour/glow keys
+            // of the pre-1.19.80 format postdate them and are not in
+            // their client at all (round 13, audit item N2).
+            String[] lines = this.namedTag.getCompound(TAG_FRONT_TEXT).getString(TAG_TEXT_BLOB).split("\n", 4);
+            for (int i = 0; i < 4; i++) {
+                tag.putString(String.format(TAG_TEXT_LINE, i + 1), i < lines.length ? lines[i] : "");
+            }
+        } else if (protocol >= ProtocolInfo.v1_19_80) {
             tag.putCompound(new CompoundTag(TAG_FRONT_TEXT)
                     .putString(TAG_TEXT_BLOB, this.namedTag.getCompound(TAG_FRONT_TEXT).getString(TAG_TEXT_BLOB))
                     .putInt(TAG_TEXT_COLOR, this.getColor(true).getARGB())

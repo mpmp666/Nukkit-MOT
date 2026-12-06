@@ -46,7 +46,11 @@ public class UpdateBlockPacket extends DataPacket {
             // 0.14.x batched-record format with a single record:
             // int32 count, int32 x, int32 z, byte y, byte blockId,
             // byte (flags << 4) | blockData. (Nukkit-Retro / PocketMine 0.14 lineage)
-            this.putInt(1);
+            // 0.15.x drops the count int: the body is a bare run of
+            // 11-byte records (Genisys bridge ground truth).
+            if (!ProtocolInfo.isLegacy015(this.protocol)) {
+                this.putInt(1);
+            }
             this.putInt(this.x);
             this.putInt(this.z);
             this.putByte((byte) this.y);

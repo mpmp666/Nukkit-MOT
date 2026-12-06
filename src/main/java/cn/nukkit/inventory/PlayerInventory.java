@@ -38,6 +38,22 @@ public class PlayerInventory extends BaseInventory {
     private long heldItemRevision;
     private boolean crossbowChangeInProgress;
 
+    /**
+     * Round 12 (legacy014 only): hotbar link table in the MCPE 0.14 model.
+     * Each hotbar position points at a real inventory slot (or -1 for an
+     * empty hand) and the held item is resolved through this table. The
+     * accessors only consult it when the holder is a legacy014 player; for
+     * everyone else they keep the modern identity behaviour, so the table
+     * stays at its identity initialisation. Session-scoped on purpose: a
+     * fresh inventory starts at identity, exactly like a fresh 0.14 client
+     * session, so both sides re-converge on re-login without persistence.
+     */
+    private final int[] hotbarLinks = {0, 1, 2, 3, 4, 5, 6, 7, 8};
+
+    private boolean isLegacyLinkMode() {
+        return this.getHolder() instanceof Player player && ProtocolInfo.isLegacy014(player.protocol);
+    }
+
     public PlayerInventory(EntityHumanType player) {
         super(player, InventoryType.PLAYER);
     }
@@ -97,10 +113,30 @@ public class PlayerInventory extends BaseInventory {
     }
 
     public int getHotbarSlotIndex(int index) {
+        if (this.isLegacyLinkMode()) {
+            return index >= 0 && index < this.getHotbarSize() ? this.hotbarLinks[index] : -1;
+        }
         return index;
     }
 
     public void setHotbarSlotIndex(int index, int slot) {
+        if (!this.isLegacyLinkMode()) {
+            return;
+        }
+        if (index < 0 || index >= this.getHotbarSize() || slot < -1 || slot >= this.getSize()) {
+            return;
+        }
+        // PocketMine semantics: if another position already links at the
+        // target slot, the two positions swap links.
+        if (slot != -1) {
+            for (int i = 0; i < this.getHotbarSize(); i++) {
+                if (this.hotbarLinks[i] == slot) {
+                    this.hotbarLinks[i] = this.hotbarLinks[index];
+                    break;
+                }
+            }
+        }
+        this.hotbarLinks[index] = slot;
     }
 
     public int getHeldItemIndex() {
@@ -134,7 +170,8 @@ public class PlayerInventory extends BaseInventory {
     }
 
     public Item getItemInHand() {
-        Item item = this.getItem(this.itemInHandIndex);
+        int heldSlot = this.getHeldItemSlot();
+        Item item = heldSlot >= 0 ? this.getItem(heldSlot) : null;
         if (item != null) {
             return item;
         } else {
@@ -258,7 +295,8 @@ public class PlayerInventory extends BaseInventory {
     }
 
     public Item getItemInHandFast() {
-        Item item = this.getItemFast(this.getHeldItemIndex());
+        int heldSlot = this.getHeldItemSlot();
+        Item item = heldSlot >= 0 ? this.getItemFast(heldSlot) : null;
         if (item != null) {
             return item;
         } else {
@@ -267,11 +305,11 @@ public class PlayerInventory extends BaseInventory {
     }
 
     public boolean setItemInHand(Item item) {
-        return this.setItem(this.itemInHandIndex, item);
+        return this.setItem(this.getHeldItemSlot(), item);
     }
 
     public int getHeldItemSlot() {
-        return this.itemInHandIndex;
+        return this.getHotbarSlotIndex(this.itemInHandIndex);
     }
 
     public void setHeldItemSlot(int slot) {
@@ -280,6 +318,40 @@ public class PlayerInventory extends BaseInventory {
         }
 
         this.updateHeldItemIndex(slot);
+
+        if (this.getHolder() instanceof Player) {
+            this.sendHeldItem((Player) this.getHolder());
+        }
+
+        this.sendHeldItem(this.getViewers());
+    }
+
+    /**
+     * Round 12 (legacy014 only): PocketMine PlayerInventory::setHeldItemSlot
+     * semantics — point the current held position's hotbar link at the given
+     * real inventory slot (-1 = empty hand) and broadcast the new held item.
+     * Fires PlayerItemHeldEvent; a cancellation resyncs the holder instead.
+     * No-op for non-legacy holders.
+     *
+     * @param realSlot real inventory slot the held position should link to,
+     *                 or -1 for an empty hand
+     */
+    public void setHeldItemSlotLegacy014(int realSlot) {
+        if (!this.isLegacyLinkMode() || realSlot < -1 || realSlot >= this.getSize()) {
+            return;
+        }
+
+        if (this.getHolder() instanceof Player player) {
+            Item item = realSlot >= 0 ? this.getItem(realSlot) : new ItemBlock(Block.get(BlockID.AIR), 0, 0);
+            PlayerItemHeldEvent ev = new PlayerItemHeldEvent(player, item, realSlot);
+            player.getServer().getPluginManager().callEvent(ev);
+            if (ev.isCancelled()) {
+                this.sendContents(player);
+                return;
+            }
+        }
+
+        this.setHotbarSlotIndex(this.itemInHandIndex, realSlot);
 
         if (this.getHolder() instanceof Player) {
             this.sendHeldItem((Player) this.getHolder());
@@ -299,7 +371,22 @@ public class PlayerInventory extends BaseInventory {
             pk.eid = this.getHolder().getId();
             if (player.equals(this.getHolder())) {
                 pk.eid = player.getId();
-                this.sendSlot(this.itemInHandIndex, player);
+                int heldSlot = this.getHeldItemSlot();
+                if (heldSlot >= 0) {
+                    this.sendSlot(heldSlot, player);
+                }
+            }
+
+            if (ProtocolInfo.isLegacy014(player.protocol)) {
+                // Round 12: on the MCPE 0.14 wire the inventory slot byte is
+                // the window number of the slot the held item really sits in
+                // (real slot + 9; -1 stays -1 for an empty hand) and the
+                // hotbar slot byte is the held hotbar position.
+                int heldSlot = this.getHeldItemSlot();
+                pk.inventorySlot = heldSlot < 0 ? heldSlot : heldSlot + 9;
+                pk.hotbarSlot = this.itemInHandIndex;
+            } else {
+                pk.inventorySlot = pk.hotbarSlot = this.itemInHandIndex;
             }
 
             player.dataPacket(pk);
@@ -313,7 +400,15 @@ public class PlayerInventory extends BaseInventory {
             pk.item = item;
             pk.inventorySlot = pk.hotbarSlot = this.itemInHandIndex;
             pk.eid = player.getId();
-            this.sendSlot(this.itemInHandIndex, player);
+            int heldSlot = this.getHeldItemSlot();
+            if (heldSlot >= 0) {
+                this.sendSlot(heldSlot, player);
+            }
+            if (ProtocolInfo.isLegacy014(player.protocol)) {
+                // Round 12: legacy slot bytes, as in sendHeldItem.
+                pk.inventorySlot = heldSlot < 0 ? heldSlot : heldSlot + 9;
+                pk.hotbarSlot = this.itemInHandIndex;
+            }
             player.dataPacket(pk);
         }
     }
