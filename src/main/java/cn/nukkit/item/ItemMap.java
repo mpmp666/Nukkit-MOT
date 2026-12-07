@@ -5,6 +5,9 @@ import cn.nukkit.Server;
 import cn.nukkit.level.Level;
 import cn.nukkit.nbt.stream.FastByteArrayOutputStream;
 import cn.nukkit.nbt.tag.CompoundTag;
+import cn.nukkit.nbt.tag.NumberTag;
+import cn.nukkit.nbt.tag.StringTag;
+import cn.nukkit.nbt.tag.Tag;
 import cn.nukkit.network.protocol.ClientboundMapItemDataPacket;
 import cn.nukkit.network.protocol.ProtocolInfo;
 import cn.nukkit.plugin.InternalPlugin;
@@ -86,7 +89,30 @@ public class ItemMap extends Item {
     }
 
     public long getMapId() {
-        return getNamedTag().getLong("map_uuid");
+        CompoundTag tag = getNamedTag();
+        if (tag == null) {
+            return 0;
+        }
+        Tag idTag = tag.get("map_uuid");
+        if (idTag == null) {
+            return 0;
+        }
+        if (idTag instanceof NumberTag) {
+            return ((NumberTag) idTag).getData().longValue();
+        }
+        if (idTag instanceof StringTag) {
+            // Legacy PocketMine-era maps carry the map id as a StringTag;
+            // CompoundTag.getLong() would throw ClassCastException on it.
+            String data = ((StringTag) idTag).data;
+            if (data != null) {
+                try {
+                    return Long.parseLong(data.trim());
+                } catch (NumberFormatException ignored) {
+                    // fall through to the invalid-id sentinel
+                }
+            }
+        }
+        return -1;
     }
 
     /**
